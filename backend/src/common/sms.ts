@@ -82,8 +82,10 @@ export async function smsAffectationPatient(db: { query: (sql: string, params?: 
     if (!c) return;
     const medecin = String(c.medecin ?? '').replace(/^dr\.?\s+/i, ''); // certains noms contiennent déjà « Dr »
     const date = new Date().toLocaleDateString('fr-FR', { timeZone: 'Africa/Abidjan' });
+    const anonyme = !String(c.prenom ?? '').trim() && (String(c.nom ?? '').includes('/') || /^DM\d/i.test(String(c.nom ?? '')));
+    const salutation = anonyme ? 'v' : `M/Mme ${[c.nom, c.prenom].filter(Boolean).join(' ')}, v`;
     const message =
-      `GEMMA : M/Mme ${[c.nom, c.prenom].filter(Boolean).join(' ')}, vous etes pris(e) en charge le ${date}` +
+      `GEMMA : ${salutation}ous etes pris(e) en charge le ${date}` +
       `${c.hopital ? ` a ${c.hopital}` : ''}${c.prestation ? ` pour : ${c.prestation}` : ''}` +
       `${medecin ? `, avec le Dr ${medecin}` : ''}. No de consultation : ${c.code_consultation}.`;
     await envoyerSms(c.telephone, message);
@@ -95,7 +97,8 @@ export async function smsAffectationPatient(db: { query: (sql: string, params?: 
 /** SMS de bienvenue après l'inscription d'un patient (texte de Laravel, Secretariat\PatientController::addPatient) */
 export function smsBienvenuePatient(p: { telephone: string; nom: string; prenom: string; codePatient: string }) {
   const lien = process.env.PATIENT_APP_URL ?? 'https://patient.gemma-ci.com';
-  const identite = p.nom === p.codePatient && !p.prenom ? '' : ` M/Mme ${[p.nom, p.prenom].filter(Boolean).join(' ')}`;
+  const anonyme = !p.prenom && (p.nom === p.codePatient || p.nom.includes('/'));
+  const identite = anonyme ? '' : ` M/Mme ${[p.nom, p.prenom].filter(Boolean).join(' ')}`;
   const message = `Bienvenue sur GEMMA${identite}. Votre DM: ${p.codePatient}. L'application est disponible sur App Store et Play Store ou connectez-vous sur : ${lien}`;
   // Sans attendre : la réponse au soignant ne dépend pas du fournisseur SMS
   void envoyerSms(p.telephone, message);

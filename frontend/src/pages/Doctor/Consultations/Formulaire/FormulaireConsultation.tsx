@@ -72,6 +72,8 @@ const ETAPES: { titre: string; detail: string; icone: IconType }[] = [
 
 /** Télé-expertise reçue : étape finale du médecin expert */
 const ETAPE_RESULTAT = { titre: 'Réponse', detail: 'Avis & consignes au requérant', icone: FaClipboardCheck };
+/** Compte de service : étape avant l'Issue pour identifier le personnel qui fait la consultation */
+const ETAPE_PERSONNEL = { titre: 'Personnel', detail: 'Identité du consultant', icone: FaUserMd };
 
 /** Issues du formulaire curatif Laravel (mode_sortie) */
 const ISSUES: { id: string; titre: string; detail: string; icone: IconType; ton: string }[] = [
@@ -280,20 +282,30 @@ export default function FormulaireConsultation() {
         : ETAPES;
   // Étapes propres au type de consultation (anamnèse / examen, ou registre de maternité), avant les Prescriptions
   const E_CLINIQUE_FIN = accouchement ? 5 : maternite ? 3 : 2;
-  // « Réponse » juste avant « Prescriptions » : … → Réponse → Prescriptions → Issue
-  const etapes = etapeResultat ? [...etapesBase.slice(0, E_CLINIQUE_FIN), ETAPE_RESULTAT, ...etapesBase.slice(E_CLINIQUE_FIN)] : etapesBase;
+  // Compte de service : étape « Personnel » juste avant « Issue »
+  const etapePersonnel = !!fiche?.compteService || !!fiche?.personnelConsultant;
+  // « Réponse » juste avant « Prescriptions », et « Personnel » (compte de service) juste avant « Issue »
+  const etapesAvecReponse = etapeResultat
+    ? [...etapesBase.slice(0, E_CLINIQUE_FIN), ETAPE_RESULTAT, ...etapesBase.slice(E_CLINIQUE_FIN)]
+    : etapesBase;
+  const etapes = etapePersonnel
+    ? [...etapesAvecReponse.slice(0, -1), ETAPE_PERSONNEL, etapesAvecReponse[etapesAvecReponse.length - 1]]
+    : etapesAvecReponse;
   // Étape « Réponse » : avis (obligatoire), consignes au requérant, documents
   const [avisResultat, setAvisResultat] = useState('');
   const [consignesResultat, setConsignesResultat] = useState('');
   const [piecesResultat, setPiecesResultat] = useState<PieceEnAttente[]>([]);
+  // Étape « Personnel » (compte de service) : matricule, contact et nom & prénoms du consultant
+  const [personnel, setPersonnel] = useState({ matricule: '', nomPrenoms: '', contact: '' });
   const E_RESULTAT = E_CLINIQUE_FIN;
   const E_PRESC = E_CLINIQUE_FIN + (etapeResultat ? 1 : 0);
+  const E_PERSONNEL = E_PRESC + 1;
   // Accouchement : déclaration de naissance (pré-remplie depuis le nouveau-né en arrivant sur l'étape)
   const [naissance, setNaissance] = useState<NaissanceSaisie>(naissanceVide());
   useEffect(() => {
     if (accouchement && etape === 4) setNaissance((n) => preparerNaissance(pn, n));
   }, [accouchement, etape, pn]);
-  const E_ISSUE = E_PRESC + 1;
+  const E_ISSUE = E_PRESC + (etapePersonnel ? 2 : 1);
 
   useEffect(() => {
     let actif = true;
@@ -305,6 +317,9 @@ export default function FormulaireConsultation() {
         setReferences(f.references ?? []);
         setPn(f.maternite ?? {});
         setNaissance(naissanceVide());
+        setPersonnel(
+          f.personnelConsultant ?? { matricule: '', nomPrenoms: '', contact: '' },
+        );
         // Issue « reference » (référence du patient) : affichée sur la carte « Référence »
         setV({ ...VALEURS_VIDES, ...f.valeurs, modeSortie: f.valeurs.modeSortie === 'reference' ? 'envoi-medecin' : (f.valeurs.modeSortie ?? 'sortie') });
         // Déjà renseigné → Oui ; fiche terminée sans le document → Non ; sinon à choisir
@@ -380,6 +395,15 @@ export default function FormulaireConsultation() {
     }
   };
 
+  /** Message bloquant si l'étape Personnel (compte de service) n'est pas complète */
+  const personnelIncomplet = () => {
+    if (!etapePersonnel || lecture) return null;
+    if (!/^[A-Za-z0-9-]{1,50}$/.test(personnel.matricule.trim())) return 'Veuillez renseigner le matricule du personnel qui fait la consultation.';
+    if (personnel.nomPrenoms.trim().length < 3) return 'Veuillez renseigner le nom et les prénoms du personnel (3 caractères minimum).';
+    if (!/^[0-9]{10}$/.test(personnel.contact)) return 'Le contact du personnel doit contenir exactement 10 chiffres.';
+    return null;
+  };
+
   const allerA = (n: number) => {
     if (!lecture && n > etape && etape === 0 && !v.motif.trim()) {
       alerte.attention('Veuillez renseigner le motif de consultation.');
@@ -389,6 +413,14 @@ export default function FormulaireConsultation() {
       const message = prescriptionsIncompletes();
       if (message) {
         setEtape(E_PRESC);
+        alerte.attention(message);
+        return;
+      }
+    }
+    if (!lecture && etapePersonnel && n > E_PERSONNEL && etape >= E_PERSONNEL) {
+      const message = personnelIncomplet();
+      if (message) {
+        setEtape(E_PERSONNEL);
         alerte.attention(message);
         return;
       }
@@ -453,8 +485,11 @@ export default function FormulaireConsultation() {
       { libelle: 'Ordonnance', valeur: v.medicaments.length ? `${v.medicaments.length} médicament(s)` : 'Aucune' },
       { libelle: 'Examens', valeur: v.examens.length ? v.examens.join(', ') : 'Aucun' },
       { libelle: 'Arrêt de travail', valeur: v.arret ? `${v.arret.nbJour} jour(s)` : 'Non' },
+      ...(etapePersonnel
+        ? [{ libelle: 'Personnel consultant', valeur: personnel.nomPrenoms.trim() ? `${personnel.nomPrenoms.trim()} (${personnel.matricule.trim()})` : 'Non renseigné' }]
+        : []),
     ],
-    [v, prenatal, postnatal, accouchement, pn, naissance],
+    [v, prenatal, postnatal, accouchement, pn, naissance, etapePersonnel, personnel],
   );
 
   /** Vérifie le formulaire puis demande confirmation */
@@ -510,6 +545,12 @@ export default function FormulaireConsultation() {
     if (incomplet) {
       setEtape(E_PRESC);
       alerte.attention(incomplet);
+      return;
+    }
+    const manquePersonnel = personnelIncomplet();
+    if (manquePersonnel) {
+      setEtape(E_PERSONNEL);
+      alerte.attention(manquePersonnel);
       return;
     }
     if (v.modeSortie === 'hospitalisation' && hosp.protocole.length === 0) {
@@ -607,6 +648,13 @@ export default function FormulaireConsultation() {
     }));
     payload.examens = examens;
     if (arret?.dateDebut && arret.dateFin) payload.arret = { dateDebut: arret.dateDebut, dateFin: arret.dateFin, nbJour: arret.nbJour };
+    if (etapePersonnel) {
+      payload.personnelConsultant = {
+        matricule: personnel.matricule.trim(),
+        nomPrenoms: personnel.nomPrenoms.trim(),
+        contact: personnel.contact,
+      };
+    }
     // Télé-expertise : service obligatoire ; sans médecin, tous les médecins du service la reçoivent
     if (v.modeSortie === 'refere-interne' && serviceInterne) {
       payload.referenceServiceHospitalId = serviceInterne;
@@ -1235,6 +1283,60 @@ export default function FormulaireConsultation() {
                         )}
                       </div>
                     )}
+                  </div>
+                )}
+
+                {/* ================= PERSONNEL CONSULTANT (compte de service) ================= */}
+                {etapePersonnel && etape === E_PERSONNEL && (
+                  <div className={s.sections}>
+                    <div className={s.titreEtape}>
+                      <FaUserMd aria-hidden="true" />
+                      <div>
+                        <h2>Personnel réalisant la consultation</h2>
+                        <p>Identifiez le personnel de santé qui effectue cette consultation sur ce compte de service.</p>
+                      </div>
+                    </div>
+
+                    <div className={s.deuxColonnes}>
+                      <label className={s.champ}>
+                        <span>
+                          Matricule <em className={s.requis}>*</em>
+                        </span>
+                        <input
+                          maxLength={50}
+                          placeholder="Ex. MG204783"
+                          value={personnel.matricule}
+                          onChange={(e) => setPersonnel((p) => ({ ...p, matricule: e.target.value.replace(/[^A-Za-z0-9-]/g, '') }))}
+                          readOnly={lecture}
+                        />
+                      </label>
+                      <label className={s.champ}>
+                        <span>
+                          Contact <em className={s.requis}>*</em>
+                        </span>
+                        <input
+                          inputMode="numeric"
+                          maxLength={10}
+                          placeholder="0700000000"
+                          value={personnel.contact}
+                          onChange={(e) => setPersonnel((p) => ({ ...p, contact: e.target.value.replace(/\D/g, '').slice(0, 10) }))}
+                          readOnly={lecture}
+                        />
+                      </label>
+                    </div>
+
+                    <label className={s.champ}>
+                      <span>
+                        Nom et prénoms <em className={s.requis}>*</em>
+                      </span>
+                      <input
+                        maxLength={191}
+                        placeholder="Ex. Dr Kouassi Aya Marie"
+                        value={personnel.nomPrenoms}
+                        onChange={(e) => setPersonnel((p) => ({ ...p, nomPrenoms: e.target.value }))}
+                        readOnly={lecture}
+                      />
+                    </label>
                   </div>
                 )}
 

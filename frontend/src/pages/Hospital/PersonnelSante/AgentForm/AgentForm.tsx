@@ -46,6 +46,7 @@ export default function AgentForm({ type, options, fiche, boutonTexte, envoi, on
   const estDocteur = type === 'medecin' || type === 'sage-femme';
 
   // --- Identité ---
+  const [compteService, setCompteService] = useState(false);
   const [nom, setNom] = useState(fiche?.nom ?? '');
   const [matricule, setMatricule] = useState('');
   const [contact, setContact] = useState(fiche?.contact ?? '');
@@ -113,13 +114,13 @@ export default function AgentForm({ type, options, fiche, boutonTexte, envoi, on
 
   // --- Erreurs (affichées après un essai d'enregistrement) ---
   const erreurs = {
-    nom: nom.trim().length < 3,
-    matricule: !edition && !/^[A-Za-z0-9-]{1,30}$/.test(matricule.trim()),
+    nom: !compteService && nom.trim().length < 3,
+    matricule: !edition && !compteService && !/^[A-Za-z0-9-]{1,30}$/.test(matricule.trim()),
     contact: !/^[0-9]{10}$/.test(contact),
     adresse: adresse.trim() !== '' && adresse.trim().length < 3,
-    service: estDocteur && !service,
+    service: (estDocteur || (compteService && type === 'regulateur')) && !service,
     actes: estDocteur && actes.length === 0,
-    typeDoctor: type === 'medecin' && typeName === 'specialiste' && !typeDoctor,
+    typeDoctor: type === 'medecin' && !compteService && typeName === 'specialiste' && !typeDoctor,
     services: type === 'infirmier' && services.length === 0,
     jours: Object.keys(jours).length === 0,
     email: emailModifiable && !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email.trim()),
@@ -178,14 +179,19 @@ export default function AgentForm({ type, options, fiche, boutonTexte, envoi, on
     }
 
     const f = new FormData();
-    f.set('name', nom.trim());
+    f.set('name', compteService ? (libelleService ?? '') : nom.trim());
     f.set('contact', contact);
     if (adresse.trim()) f.set('address', adresse.trim());
     // Admin DMHP : nouvel email envoyé seulement s'il a changé
     if (edition && emailModifiable && email.trim() !== (fiche?.email ?? '')) f.set('email', email.trim());
     if (!edition) {
       f.set('email', email.trim());
-      f.set('matricule', matricule.trim());
+      if (compteService) {
+        f.set('compteService', 'true');
+        if (type === 'regulateur' && service) f.set('service', String(service));
+      } else {
+        f.set('matricule', matricule.trim());
+      }
     }
     if (motDePasse) {
       f.set('password', motDePasse);
@@ -195,7 +201,7 @@ export default function AgentForm({ type, options, fiche, boutonTexte, envoi, on
       f.set('service', String(service));
       f.set('actes', JSON.stringify(actes));
     }
-    if (type === 'medecin') {
+    if (type === 'medecin' && !compteService) {
       f.set('typeName', typeName);
       if (typeName === 'specialiste' && typeDoctor) f.set('typeDoctor', String(typeDoctor));
     }
@@ -211,13 +217,14 @@ export default function AgentForm({ type, options, fiche, boutonTexte, envoi, on
     type === 'infirmier'
       ? options.services.filter((s) => services.includes(s.id)).map((s) => s.libelle).join(', ')
       : options.services.find((s) => s.id === service)?.libelle;
-  const libelleSpecialite =
-    type === 'medecin'
+  const libelleSpecialite = compteService
+    ? 'Compte de service'
+    : type === 'medecin'
       ? typeName === 'generaliste'
         ? 'Généraliste'
         : options.specialites.find((s) => s.id === typeDoctor)?.libelle ?? 'Spécialiste'
       : conf.libelle;
-  const matriculeAffiche = fiche?.matricule ?? (matricule.trim() || null);
+  const matriculeAffiche = compteService ? 'Auto (service)' : fiche?.matricule ?? (matricule.trim() || null);
 
   return (
     <div className={styles.grille}>
@@ -253,7 +260,30 @@ export default function AgentForm({ type, options, fiche, boutonTexte, envoi, on
         <motion.div key={etape} initial={{ opacity: 0, x: 24 }} animate={{ opacity: 1, x: 0 }} exit={{ opacity: 0, x: -24 }} transition={{ duration: 0.22 }}>
         {/* ---------- 1. Identité ---------- */}
         {visible(1) && (<>
-        <h2 className={c.blocTitre}>Identité</h2>
+        {!edition && (
+          <label className={`${styles.interrupteur} ${compteService ? styles.interrupteurActif : ''}`}>
+            <input
+              type="checkbox"
+              checked={compteService}
+              onChange={(e) => {
+                const actif = e.target.checked;
+                setCompteService(actif);
+                if (actif) {
+                  setNom('');
+                  setMatricule('');
+                  setTypeDoctor(null);
+                  if (type === 'infirmier' && services.length > 1) setServices([services[0]]);
+                }
+              }}
+            />
+            <span className={styles.interrupteurPiste} aria-hidden="true" />
+            <span>
+              <strong>Compte de service</strong>
+              <small>Si activé, le nom, le matricule et le type ne sont pas demandés.</small>
+            </span>
+          </label>
+        )}
+        <h2 className={c.blocTitre}>{compteService ? 'Service & coordonnées' : 'Identité'}</h2>
         <div className={styles.identite}>
           <label className={styles.photo} title="Choisir une photo (jpg, png — 3 Mo max.)">
             <img src={photoAffichee} alt="" onError={(e) => (e.currentTarget.src = AVATAR_DEFAUT)} />
@@ -269,20 +299,42 @@ export default function AgentForm({ type, options, fiche, boutonTexte, envoi, on
           )}
 
           <div className={styles.champs}>
-            <div className={`${styles.champ} ${styles.large} ${invalide('nom') ? styles.invalide : ''}`}>
-              <label htmlFor="nom">Nom et prénoms <span className={styles.requis}>*</span></label>
-              <input id="nom" maxLength={191} placeholder="Ex. Dr Kouassi Aya Marie" value={nom} onChange={(e) => setNom(e.target.value)} autoFocus={!edition} />
-            </div>
-            <div className={`${styles.champ} ${invalide('matricule') ? styles.invalide : ''}`}>
-              <label htmlFor="matricule">Matricule {!edition && <span className={styles.requis}>*</span>}</label>
-              {edition ? (
-                <input id="matricule" value={fiche?.matricule ?? '—'} disabled />
-              ) : (
-                // Matricule complet saisi par l'hôpital (aucun préfixe ajouté)
-                <input id="matricule" maxLength={30} placeholder="Ex. MG204783" value={matricule} onChange={(e) => setMatricule(e.target.value.replace(/[^A-Za-z0-9-]/g, ''))} />
-              )}
-            </div>
-            <div className={`${styles.champ} ${invalide('contact') ? styles.invalide : ''}`}>
+            {compteService ? (
+              <div className={`${styles.champ} ${styles.large}`}>
+                <label htmlFor="service-compte">Service <span className={styles.requis}>*</span></label>
+                <SelectRecherche
+                  id="service-compte"
+                  options={options.services.map((s) => ({ id: s.id, name: s.libelle }))}
+                  value={type === 'infirmier' ? (services[0] ?? null) : service}
+                  onChange={(id) => {
+                    if (type === 'infirmier') setServices(id ? [id] : []);
+                    else if (estDocteur) choisirService(id);
+                    else setService(id);
+                  }}
+                  placeholder="-- Choisir le service --"
+                  placeholderRecherche="Rechercher un service…"
+                  aucunResultat="Aucun service activé (voir l'onglet Services)"
+                  invalide={type === 'infirmier' ? !!invalide('services') : !!invalide('service')}
+                />
+              </div>
+            ) : (
+              <>
+                <div className={`${styles.champ} ${styles.large} ${invalide('nom') ? styles.invalide : ''}`}>
+                  <label htmlFor="nom">Nom et prénoms <span className={styles.requis}>*</span></label>
+                  <input id="nom" maxLength={191} placeholder="Ex. Dr Kouassi Aya Marie" value={nom} onChange={(e) => setNom(e.target.value)} autoFocus={!edition} />
+                </div>
+                <div className={`${styles.champ} ${invalide('matricule') ? styles.invalide : ''}`}>
+                  <label htmlFor="matricule">Matricule {!edition && <span className={styles.requis}>*</span>}</label>
+                  {edition ? (
+                    <input id="matricule" value={fiche?.matricule ?? '—'} disabled />
+                  ) : (
+                    // Matricule complet saisi par l'hôpital (aucun préfixe ajouté)
+                    <input id="matricule" maxLength={30} placeholder="Ex. MG204783" value={matricule} onChange={(e) => setMatricule(e.target.value.replace(/[^A-Za-z0-9-]/g, ''))} />
+                  )}
+                </div>
+              </>
+            )}
+            <div className={`${styles.champ} ${compteService ? styles.large : ''} ${invalide('contact') ? styles.invalide : ''}`}>
               <label htmlFor="contact">Contact <span className={styles.requis}>*</span></label>
               <input id="contact" inputMode="numeric" maxLength={10} placeholder="0700000000" value={contact} onChange={(e) => setContact(e.target.value.replace(/\D/g, '').slice(0, 10))} />
             </div>
@@ -294,11 +346,11 @@ export default function AgentForm({ type, options, fiche, boutonTexte, envoi, on
         </div>
 
         {/* Affectation : type de médecin, spécialité et service alignés sur une même ligne */}
-        {estDocteur && (
+        {estDocteur && !compteService && (
           <>
-            <h2 className={`${c.blocTitre} ${styles.espace}`}>{type === 'medecin' ? 'Spécialité & service' : 'Service'}</h2>
-            <div className={`${styles.ligneAffectation} ${type === 'medecin' ? styles.ligneMedecin : ''}`}>
-              {type === 'medecin' && (
+            <h2 className={`${c.blocTitre} ${styles.espace}`}>{type === 'medecin' && !compteService ? 'Spécialité & service' : 'Service'}</h2>
+            <div className={`${styles.ligneAffectation} ${type === 'medecin' && !compteService ? styles.ligneMedecin : ''}`}>
+              {type === 'medecin' && !compteService && (
                 <>
                   <div className={styles.champ}>
                     <span className={styles.etiquette}>Type <span className={styles.requis}>*</span></span>
@@ -349,7 +401,7 @@ export default function AgentForm({ type, options, fiche, boutonTexte, envoi, on
           </>
         )}
 
-        {type === 'infirmier' && (
+        {type === 'infirmier' && !compteService && (
           <>
             <h2 className={`${c.blocTitre} ${styles.espace}`}>Services</h2>
             <div className={styles.groupe}>
@@ -488,7 +540,9 @@ export default function AgentForm({ type, options, fiche, boutonTexte, envoi, on
       <aside className={`${c.bloc} ${styles.carte}`} aria-label="Aperçu de l'agent">
         <p className={styles.carteTitre}>Aperçu</p>
         <img src={photoAffichee} alt="" className={styles.cartePhoto} onError={(e) => (e.currentTarget.src = AVATAR_DEFAUT)} />
-        <p className={`${styles.carteNom} ${nom.trim() ? '' : styles.carteVide}`}>{nom.trim() || "Nom de l'agent"}</p>
+        <p className={`${styles.carteNom} ${(compteService ? libelleService : nom.trim()) ? '' : styles.carteVide}`}>
+          {compteService ? (libelleService || 'Nom du service') : (nom.trim() || "Nom de l'agent")}
+        </p>
         <span className={c.badge} style={{ background: conf.fond, color: conf.texte }}>
           <conf.icone aria-hidden="true" /> {libelleSpecialite}
         </span>
@@ -497,7 +551,7 @@ export default function AgentForm({ type, options, fiche, boutonTexte, envoi, on
             <dt>Matricule</dt>
             <dd className={styles.mono}>{matriculeAffiche ?? '—'}</dd>
           </div>
-          {type !== 'regulateur' && (
+          {(type !== 'regulateur' || compteService) && (
             <div>
               <dt>{type === 'infirmier' ? 'Services' : 'Service'}</dt>
               <dd>{libelleService || '—'}</dd>

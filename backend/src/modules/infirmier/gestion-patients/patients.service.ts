@@ -40,6 +40,7 @@ export class InfirmierPatientsService {
               (SELECT COUNT(*) FROM consultations c WHERE c.patient_id = p.id AND c.hospital_id = ?) AS nb_consultations
          FROM patients p
          LEFT JOIN users u ON u.id = p.user_id
+         LEFT JOIN fm_patients_pvvih pv ON pv.patient_id = p.id
          LEFT JOIN sub_prefectures sp_act ON sp_act.id = p.residence_actuelle_id
          LEFT JOIN sub_prefectures sp_nais ON sp_nais.id = p.lieu_de_naissance_id
         WHERE p.deleted_at IS NULL
@@ -86,12 +87,13 @@ export class InfirmierPatientsService {
     const sqlParams: any[] = [];
 
     if (params.code_patient && params.code_patient.trim()) {
-      conditions.push('p.code_patient LIKE ?');
-      sqlParams.push(`%${params.code_patient.trim()}%`);
+      conditions.push('(p.code_patient LIKE ? OR pv.id_pvvih LIKE ?)');
+      const code = `%${params.code_patient.trim()}%`;
+      sqlParams.push(code, code);
     }
 
     if (params.telephone && params.telephone.trim()) {
-      conditions.push('(p.telephone LIKE ? OR u.telephone LIKE ?)');
+      conditions.push('(p.telephone LIKE ? OR p.contact2 LIKE ?)');
       const tel = `%${params.telephone.trim()}%`;
       sqlParams.push(tel, tel);
     }
@@ -140,6 +142,7 @@ export class InfirmierPatientsService {
               (SELECT COUNT(*) FROM consultations c WHERE c.patient_id = p.id AND c.hospital_id = ?) AS nb_consultations
          FROM patients p
          LEFT JOIN users u ON u.id = p.user_id
+         LEFT JOIN fm_patients_pvvih pv ON pv.patient_id = p.id
          LEFT JOIN sub_prefectures sp_act ON sp_act.id = p.residence_actuelle_id
          LEFT JOIN sub_prefectures sp_nais ON sp_nais.id = p.lieu_de_naissance_id
         WHERE ${conditions.join(' AND ')}
@@ -184,6 +187,7 @@ export class InfirmierPatientsService {
               sp_nais.name AS lieu_naissance
          FROM patients p
          LEFT JOIN users u ON u.id = p.user_id
+         LEFT JOIN fm_patients_pvvih pv ON pv.patient_id = p.id
          LEFT JOIN sub_prefectures sp_act ON sp_act.id = p.residence_actuelle_id
          LEFT JOIN sub_prefectures sp_nais ON sp_nais.id = p.lieu_de_naissance_id
         WHERE p.id = ? AND p.deleted_at IS NULL

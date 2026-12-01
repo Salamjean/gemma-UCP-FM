@@ -1,6 +1,6 @@
 import { motion } from 'framer-motion';
 import { useEffect, useState } from 'react';
-import { FaArrowLeft, FaCheck, FaShieldAlt } from 'react-icons/fa';
+import { FaArrowLeft, FaCheck } from 'react-icons/fa';
 import { Link, useNavigate } from 'react-router-dom';
 import { alerte, messageErreur } from '../../../services/alertes';
 import { apiAgent, type EspaceAgent } from '../../../services/api';
@@ -30,6 +30,7 @@ export default function InscriptionUrgence({ espace = 'infirmier' }: { espace?: 
   const [envoi, setEnvoi] = useState(false);
 
   const [vihSida, setVihSida] = useState(false);
+  const [idPvvih, setIdPvvih] = useState('');
   const [nom, setNom] = useState('');
   const [prenom, setPrenom] = useState('');
   const [genre, setGenre] = useState<'masculin' | 'feminin' | ''>('');
@@ -61,9 +62,33 @@ export default function InscriptionUrgence({ espace = 'infirmier' }: { espace?: 
     if (auj.getMonth() < n.getMonth() || (auj.getMonth() === n.getMonth() && auj.getDate() < n.getDate())) a--;
     setAge(a >= 0 ? String(a) : '');
   };
+  const formatPvvih = (v: string, precedent: string) => {
+    const brut = v.toUpperCase().replace(/[^A-Z0-9]/g, '');
+    const effacement = v.length < precedent.length;
+    const net = effacement && precedent.endsWith('/') && v === precedent.slice(0, -1) ? brut.slice(0, -1) : brut;
+    const b1 = net.slice(0, 4);
+    const b2 = net.slice(4, 5);
+    const b3 = net.slice(5, 7);
+    const b4 = net.slice(7, 13);
+    let out = b1;
+    if (b1.length === 4 && (!effacement || b2.length > 0)) out += '/';
+    out += b2;
+    if (b2.length === 1 && (!effacement || b3.length > 0)) out += '/';
+    out += b3;
+    if (b3.length === 2 && (!effacement || b4.length > 0)) out += '/';
+    out += b4;
+    return out;
+  };
+  const regexPvvih = /^[A-Z0-9]+\/[A-Z0-9]+\/[A-Z0-9]+\/[A-Z0-9]+$/;
   const tel = (v: string) => v.replace(/\D/g, '').slice(0, 10);
 
   const erreurs: Record<string, { message: string; ko: boolean }> = {
+    idPvvih: {
+      message: !idPvvih.trim()
+        ? "L'ID PVVIH est obligatoire."
+        : "Format d'ID PVVIH invalide (ex. 0000/X/00/000).",
+      ko: vihSida && !regexPvvih.test(idPvvih.trim().toUpperCase()),
+    },
     nom: { message: 'Le nom est obligatoire.', ko: !vihSida && !nom.trim() },
     prenom: { message: 'Le prénom est obligatoire.', ko: !vihSida && !prenom.trim() },
     genre: { message: 'Choisissez le sexe du patient.', ko: !genre },
@@ -82,6 +107,7 @@ export default function InscriptionUrgence({ espace = 'infirmier' }: { espace?: 
       const r = await source.patients.inscrire({
         urgence: true,
         vihSida: vihSida || undefined,
+        idPvvih: vihSida ? idPvvih.trim().toUpperCase() : undefined,
         nom: vihSida ? undefined : nom.trim(),
         prenom: vihSida ? undefined : prenom.trim(),
         genre: genre as 'masculin' | 'feminin',
@@ -129,35 +155,45 @@ export default function InscriptionUrgence({ espace = 'infirmier' }: { espace?: 
           <>
             <p className={s.sousTitre}>Patient — informations obligatoires</p>
             <div className={s.grille}>
-              <label className={`${s.interrupteur} ${s.large} ${vihSida ? s.interrupteurActif : ''}`}>
-                <input
-                  type="checkbox"
-                  checked={vihSida}
-                  onChange={(e) => {
-                    const actif = e.target.checked;
-                    setVihSida(actif);
-                    if (actif) {
-                      setNom('');
-                      setPrenom('');
-                    }
-                  }}
-                />
-                <span className={s.interrupteurPiste} aria-hidden="true" />
-                <span>
-                  <strong>Patient suivi pour le VIH/SIDA (dossier anonyme)</strong>
-                  <small>
-                    Si activé, le nom et les prénoms ne sont pas demandés : le numéro de dossier (DM) généré est utilisé dans tout le processus.
-                  </small>
-                </span>
-              </label>
-              {vihSida ? (
-                <div className={`${s.bandeauAnonyme} ${s.large}`}>
-                  <FaShieldAlt aria-hidden="true" />
+              <div className={`${s.large} ${vihSida ? s.ligneVih : ''}`}>
+                <label className={`${s.interrupteur} ${vihSida ? s.interrupteurActif : ''}`}>
+                  <input
+                    type="checkbox"
+                    checked={vihSida}
+                    onChange={(e) => {
+                      const actif = e.target.checked;
+                      setVihSida(actif);
+                      if (actif) {
+                        setNom('');
+                        setPrenom('');
+                      } else {
+                        setIdPvvih('');
+                      }
+                    }}
+                  />
+                  <span className={s.interrupteurPiste} aria-hidden="true" />
                   <span>
-                    Confidentialité activée : le numéro de dossier médical (DM) sera généré automatiquement à l&apos;enregistrement et utilisé partout à la place du nom et des prénoms.
+                    <strong>Patient suivi pour le VIH/SIDA (dossier anonyme)</strong>
+                    <small>Si activé, le nom et les prénoms ne sont pas demandés.</small>
                   </span>
-                </div>
-              ) : (
+                </label>
+                {vihSida && (
+                  <div className={`${s.champ} ${ko('idPvvih') ? s.invalide : ''}`}>
+                    <label htmlFor="u-id-pvvih">
+                      ID PVVIH <span className={s.requis}>*</span>
+                    </label>
+                    <input
+                      id="u-id-pvvih"
+                      maxLength={100}
+                      placeholder="Ex. 0000/X/00/000"
+                      value={idPvvih}
+                      onChange={(e) => setIdPvvih((prev) => formatPvvih(e.target.value, prev))}
+                      autoFocus
+                    />
+                  </div>
+                )}
+              </div>
+              {!vihSida && (
                 <>
                   <div className={`${s.champ} ${ko('nom') ? s.invalide : ''}`}>
                     <label htmlFor="u-nom">

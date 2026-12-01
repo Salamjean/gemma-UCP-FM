@@ -170,13 +170,32 @@ export class PersonnelSanteService {
     const c = CONFIG[type];
 
     if (!dto.email) throw new BadRequestException("L'adresse email est obligatoire.");
-    if (!dto.matricule) throw new BadRequestException('Le matricule est obligatoire.');
+    if (!dto.compteService && (!dto.name || dto.name.length < 3)) {
+      throw new BadRequestException('Le nom doit contenir au moins 3 caractères.');
+    }
+    if (!dto.compteService && !dto.matricule) throw new BadRequestException('Le matricule est obligatoire.');
     if (!dto.password) throw new BadRequestException('Le mot de passe est obligatoire.');
     if (dto.password !== dto.passwordConfirmation) throw new BadRequestException('Les mots de passe ne correspondent pas.');
     await this.verifierChampsMetier(hospitalId, type, dto);
 
-    // Matricule saisi en entier par l'hôpital, enregistré tel quel (plus de préfixe MG / MS / SG / INF / REG ajouté)
-    const matricule = dto.matricule.trim();
+    // Nom du compte : pour un compte de service, déduit du service sélectionné parmi les services de l'hôpital
+    let nomCompte = dto.name?.trim() ?? '';
+    if (dto.compteService) {
+      const serviceId = type === 'infirmier' ? dto.services?.[0] : dto.service;
+      if (!serviceId) throw new BadRequestException("Choisissez le service d'affectation.");
+      const [srv] = await this.db.query(
+        `SELECT s.libelle FROM service_hospitals sh JOIN services s ON s.id = sh.service_id
+          WHERE sh.id = ? AND sh.hospital_id = ? LIMIT 1`,
+        [serviceId, hospitalId],
+      );
+      if (!srv) throw new BadRequestException("Ce service n'appartient pas à votre hôpital.");
+      nomCompte = String(srv.libelle).trim();
+    }
+
+    // Matricule saisi en entier par l'hôpital, ou généré automatiquement pour un compte de service
+    const matricule = dto.compteService && !dto.matricule?.trim()
+      ? `SRV${hospitalId}${Date.now().toString().slice(-6)}`
+      : dto.matricule!.trim();
     const [doublon] = await this.db.query(`SELECT id FROM \`${c.table}\` WHERE matricule = ? AND hospital_id = ? AND \`delete\` = 0 LIMIT 1`, [matricule, hospitalId]);
     if (doublon) throw new ConflictException(`Un agent avec le matricule ${matricule} existe déjà dans votre hôpital.`);
     const [emailPris] = await this.db.query('SELECT id FROM users WHERE email = ? LIMIT 1', [dto.email]);
@@ -190,13 +209,13 @@ export class PersonnelSanteService {
       const id = await this.db.transaction(async (m) => {
         const u = await m.query(
           'INSERT INTO users (name, prenom, email, role_as, password, created_at, updated_at) VALUES (?, NULL, ?, ?, ?, ?, ?)',
-          [dto.name, dto.email, c.role, password, now, now],
+          [nomCompte, dto.email, c.role, password, now, now],
         );
         const nouvelUserId = Number(u.insertId);
         let agentId: number;
 
         if (c.table === 'doctors') {
-          const specialiste = type === 'medecin' && dto.typeName === 'specialiste';
+          const specialiste = type === 'medecin' && !dto.compteService && dto.typeName === 'specialiste';
           const r = await m.query(
             `INSERT INTO doctors (user_id, hospital_id, type_agent_id, type_name, type_doctor_id, gyneco, service_hospital_id,
                                   matricule, contact, address, img_url, status, \`delete\`, chief, created_at, updated_at)
@@ -205,7 +224,7 @@ export class PersonnelSanteService {
               nouvelUserId,
               hospitalId,
               c.typeAgentId,
-              type === 'medecin' ? dto.typeName : null,
+              type === 'medecin' && !dto.compteService ? dto.typeName : null,
               specialiste ? dto.typeDoctor : null,
               type === 'sage-femme' ? 1 : specialiste ? (dto.gyneco ? 1 : 0) : null,
               dto.service,
@@ -240,7 +259,12 @@ export class PersonnelSanteService {
         await this.enregistrerPlanning(m, nouvelUserId, dto, now, false);
         return agentId;
       });
-      return { id, message: `${c.libelle} « ${dto.name} » ajouté(e) avec succès (matricule ${matricule}).` };
+      return {
+        id,
+        message: dto.compteService
+          ? `Compte de service « ${nomCompte} » ajouté avec succès.`
+          : `${c.libelle} « ${nomCompte} » ajouté(e) avec succès (matricule ${matricule}).`,
+      };
     } catch (e) {
       if (imgUrl) await deleteImage(c.dossier, imgUrl); // pas de photo orpheline si l'enregistrement échoue
       throw e;
@@ -251,6 +275,7 @@ export class PersonnelSanteService {
   async modifier(userId: number, type: TypeAgent, id: number, dto: AgentDto, image?: Express.Multer.File, parAdmin = false) {
     const a = await this.agentDeLHopital(userId, type, id);
     const c = CONFIG[type];
+    if (!dto.name || dto.name.length < 3) throw new BadRequestException('Le nom doit contenir au moins 3 caractères.');
     if (dto.password && dto.password !== dto.passwordConfirmation) throw new BadRequestException('Les mots de passe ne correspondent pas.');
     // Email de connexion : modifiable seulement par l'admin DMHP (le compte de l'hôpital ne peut pas le changer)
     const nouvelEmail = dto.email?.trim().toLowerCase();
@@ -374,7 +399,7 @@ export class PersonnelSanteService {
       );
       if (Number(n) !== new Set(dto.actes).size) throw new BadRequestException("Un acte médical choisi n'appartient pas à votre hôpital.");
     }
-    if (type === 'medecin') {
+    if (type === 'medecin' && !dto.compteService) {
       if (!dto.typeName) throw new BadRequestException('Choisissez généraliste ou spécialiste.');
       // Plus de case "Gynécologue" : un spécialiste choisit toujours sa spécialité.
       // doctors.gyneco (accès à l'espace maternité dans Laravel, MaterniteMiddleware) est déduit de la spécialité choisie.

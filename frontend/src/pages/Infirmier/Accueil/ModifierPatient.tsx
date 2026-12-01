@@ -147,10 +147,18 @@ export default function ModifierPatient({ espace = 'infirmier', patientId, local
               <h3 className={m.titre}>Identité</h3>
               <div className={m.grille}>
                 {p.anonymeVih ? (
-                  <div className={s.champ}>
-                    <label htmlFor="maj-dm-anonyme">Identifiant (Dossier anonyme)</label>
-                    <input id="maj-dm-anonyme" value={p.code ?? p.nom} disabled title="Dossier confidentiel identifié par son DM" />
-                  </div>
+                  <>
+                    <div className={s.champ}>
+                      <label htmlFor="maj-dm-anonyme">Identifiant (Dossier anonyme)</label>
+                      <input id="maj-dm-anonyme" value={p.code ?? p.nom} disabled title="Dossier confidentiel identifié par son DM" />
+                    </div>
+                    {p.idPvvih && (
+                      <div className={s.champ}>
+                        <label htmlFor="maj-id-pvvih">ID PVVIH</label>
+                        <input id="maj-id-pvvih" value={p.idPvvih} disabled title="Identifiant PVVIH du dossier" />
+                      </div>
+                    )}
+                  </>
                 ) : (
                   <>
                     <div className={`${s.champ} ${ko(!p.nom.trim())}`}>

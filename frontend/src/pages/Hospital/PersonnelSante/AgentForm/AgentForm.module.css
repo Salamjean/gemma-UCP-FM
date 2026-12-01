@@ -9,6 +9,74 @@
   margin-top: 26px;
 }
 
+/* Interrupteur "Compte de service" */
+.interrupteur {
+  display: flex;
+  align-items: center;
+  gap: 14px;
+  margin-bottom: 18px;
+  padding: 13px 16px;
+  border-radius: 12px;
+  background: #f6f8fc;
+  cursor: pointer;
+  transition: background 0.2s;
+}
+
+.interrupteurActif {
+  background: #eaf3fe;
+}
+
+.interrupteur input {
+  position: absolute;
+  opacity: 0;
+  pointer-events: none;
+}
+
+.interrupteurPiste {
+  position: relative;
+  flex-shrink: 0;
+  width: 42px;
+  height: 24px;
+  border-radius: 999px;
+  background: #c9d0dc;
+  transition: background 0.2s;
+}
+
+.interrupteurPiste::after {
+  content: '';
+  position: absolute;
+  top: 3px;
+  left: 3px;
+  width: 18px;
+  height: 18px;
+  border-radius: 50%;
+  background: #ffffff;
+  transition: transform 0.2s var(--ease-out);
+}
+
+.interrupteur input:checked + .interrupteurPiste {
+  background: var(--dash-blue);
+}
+
+.interrupteur input:checked + .interrupteurPiste::after {
+  transform: translateX(18px);
+}
+
+.interrupteur input:focus-visible + .interrupteurPiste {
+  box-shadow: 0 0 0 4px rgba(53, 150, 247, 0.25);
+}
+
+.interrupteur strong {
+  display: block;
+  font-size: 0.88rem;
+  color: var(--dash-text);
+}
+
+.interrupteur small {
+  font-size: 0.78rem;
+  color: var(--dash-muted);
+}
+
 /* --- Identité : photo + champs --- */
 .identite {
   display: grid;

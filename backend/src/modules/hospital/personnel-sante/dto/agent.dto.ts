@@ -2,6 +2,7 @@ import { plainToInstance, Transform, Type } from 'class-transformer';
 import {
   ArrayMaxSize,
   IsArray,
+  IsBoolean,
   IsEmail,
   IsIn,
   IsInt,
@@ -46,11 +47,17 @@ export class JourDto {
  * Les champs propres à un type d'agent sont vérifiés dans le service.
  */
 export class AgentDto {
-  @Transform(trim)
+  /** Compte de service : créé sans demander le matricule ni le type */
+  @IsOptional()
+  @Transform(({ value }) => value === true || value === 'true' || value === '1')
+  @IsBoolean()
+  compteService?: boolean;
+
+  @IsOptional()
+  @Transform(texte)
   @IsString()
-  @MinLength(3, { message: 'Le nom doit contenir au moins 3 caractères' })
   @MaxLength(191)
-  name: string;
+  name?: string;
 
   /** Création uniquement (l'email et le matricule ne changent pas ensuite, comme Laravel) */
   @IsOptional()

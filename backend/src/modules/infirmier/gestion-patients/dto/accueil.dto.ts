@@ -42,6 +42,16 @@ export class InscriptionPatientDto {
   @IsBoolean()
   vihSida?: boolean;
 
+  /** ID PVVIH au format alphanumérique (ex. 0000/X/00/000), obligatoire quand vihSida est activé */
+  @ValidateIf((o: InscriptionPatientDto) => Boolean(o.vihSida))
+  @Transform(({ value }) => (typeof value === 'string' ? value.trim().toUpperCase() : value))
+  @IsString({ message: "L'ID PVVIH est obligatoire." })
+  @Matches(/^[A-Za-z0-9]+\/[A-Za-z0-9]+\/[A-Za-z0-9]+\/[A-Za-z0-9]+$/, {
+    message: "Format d'ID PVVIH invalide (ex. 0000/X/00/000).",
+  })
+  @MaxLength(100)
+  idPvvih?: string;
+
   @ValidateIf((o: InscriptionPatientDto) => !o.vihSida)
   @Transform(trim)
   @IsString()

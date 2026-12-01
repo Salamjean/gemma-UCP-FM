@@ -407,6 +407,20 @@
   background: #eaf3fe;
 }
 
+/* Toggle VIH/SIDA + champ ID PVVIH sur la même ligne */
+.ligneVih {
+  display: grid;
+  grid-template-columns: minmax(0, 1.55fr) minmax(240px, 1fr);
+  gap: 14px 16px;
+  align-items: center;
+}
+
+@media (max-width: 820px) {
+  .ligneVih {
+    grid-template-columns: 1fr;
+  }
+}
+
 .bandeauAnonyme {
   display: flex;
   align-items: center;

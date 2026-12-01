@@ -1391,6 +1391,8 @@ export interface InscriptionPatientSaisie {
   urgence?: boolean;
   /** Patient suivi pour VIH/SIDA (anonyme) : pas de nom/prénoms, identifié par son DM */
   vihSida?: boolean;
+  /** ID PVVIH alphanumérique (ex. 0000/X/00/000) */
+  idPvvih?: string;
   nom?: string;
   prenom?: string;
   genre: 'masculin' | 'feminin';
@@ -1730,7 +1732,17 @@ export interface SuiteConsultation {
   etat: string | null;
 }
 
+export interface PersonnelConsultant {
+  matricule: string;
+  nomPrenoms: string;
+  contact: string;
+}
+
 export interface DoctorConsultationFormulaire {
+  /** Compte de service : exige l'identité du personnel consultant avant l'étape Issue */
+  compteService?: boolean;
+  /** Identité du personnel ayant réalisé la consultation (si compte de service) */
+  personnelConsultant?: PersonnelConsultant | null;
   /** Consultation commencée par l'infirmier·ère puis envoyée au médecin : saisie reprise */
   envoiMedecin: { par: string | null } | null;
   /** Télé-expertise reçue : saisie de la consultation du demandeur (médecin ou infirmier·ère) reprise, modifiable */
@@ -1811,6 +1823,8 @@ export type ConsultationCurativePayload = Partial<Record<Exclude<keyof Consultat
     infirmierId?: number;
     protocole: { nom: string; unite?: string; quantite: number; posologie?: string; voie?: string; heures?: string[] }[];
   };
+  /** Obligatoire quand la consultation est effectuée depuis un compte de service */
+  personnelConsultant?: PersonnelConsultant;
 };
 
 /* =========================================================
@@ -2169,6 +2183,7 @@ export interface PatientIdentite {
   nouveauNe: boolean;
   /** Dossier anonyme (VIH/SIDA) : identifié par son DM */
   anonymeVih?: boolean;
+  idPvvih?: string | null;
   mere: { nom: string; code: string | null } | null;
 }
 

@@ -82,10 +82,12 @@ export class InfirmierAccueilService {
     const { hospitalId } = await this.getInfirmier(userId);
     const [p] = await this.db.query(
       `SELECT p.*, u.name, u.prenom, mu.name AS mere_nom, mu.prenom AS mere_prenom, m.code_patient AS mere_code,
+              pv.id_pvvih,
               -- Lieu de naissance : celui de l'inscription ; nouveau-né sans lieu (ancien dossier) → localité de l'hôpital de naissance
               COALESCE((SELECT sp.name FROM sub_prefectures sp WHERE sp.id = p.lieu_de_naissance_id),
                        IF(p.mere_id IS NULL, NULL, (SELECT sp2.name FROM hospitals hn JOIN sub_prefectures sp2 ON sp2.id = hn.localite WHERE hn.id = p.hospital_id))) AS lieu_naissance_nom
          FROM patients p JOIN users u ON u.id = p.user_id
+         LEFT JOIN fm_patients_pvvih pv ON pv.patient_id = p.id
          LEFT JOIN patients m ON m.id = p.mere_id LEFT JOIN users mu ON mu.id = m.user_id
         WHERE p.id = ? AND p.deleted_at IS NULL LIMIT 1`,
       [patientId],
@@ -121,8 +123,9 @@ export class InfirmierAccueilService {
       urgenceLien: t(p.lien_personne_cas_urgence),
       /** Nouveau-né déclaré à la naissance (« NOUVEAU-NÉ DE … ») : nom et prénoms à compléter */
       nouveauNe: /^nouveau-n/i.test(String(p.name ?? '')),
-      /** Dossier anonyme (VIH/SIDA) : identifié uniquement par son DM */
-      anonymeVih: Boolean(t(p.code_patient) && t(p.name) === t(p.code_patient) && !t(p.prenom)),
+      /** Dossier anonyme (VIH/SIDA) : identifié par son ID PVVIH / DM */
+      anonymeVih: Boolean(t(p.id_pvvih) || (t(p.code_patient) && t(p.name) === t(p.code_patient) && !t(p.prenom))),
+      idPvvih: t(p.id_pvvih),
       mere: p.mere_id ? { nom: `${p.mere_nom ?? ''} ${p.mere_prenom ?? ''}`.trim(), code: t(p.mere_code) } : null,
     };
   }
@@ -158,9 +161,9 @@ export class InfirmierAccueilService {
     const now = laravelNow();
     const ancien = `${p.name ?? ''} ${p.prenom ?? ''}`.trim();
     const estAnonyme = Boolean(
-      p.code_patient && String(p.name ?? '').trim() === String(p.code_patient).trim() && !String(p.prenom ?? '').trim(),
+      p.id_pvvih || (p.code_patient && String(p.name ?? '').trim() === String(p.code_patient).trim() && !String(p.prenom ?? '').trim()),
     );
-    const nomFinal = estAnonyme || dto.anonymeVih ? String(p.code_patient) : (dto.nom ?? '').trim();
+    const nomFinal = estAnonyme || dto.anonymeVih ? String(p.id_pvvih || p.code_patient) : (dto.nom ?? '').trim();
     const prenomFinal = estAnonyme || dto.anonymeVih ? '' : (dto.prenom ?? '').trim();
     await this.db.query('UPDATE users SET name = ?, prenom = ?, updated_at = ? WHERE id = ?', [nomFinal, prenomFinal, now, p.user_id]);
     await this.db.query(
@@ -287,6 +290,10 @@ export class InfirmierAccueilService {
       const [mail] = await this.db.query('SELECT id FROM users WHERE email = ? LIMIT 1', [dto.email]);
       if (mail) throw new ConflictException('Cette adresse email est déjà utilisée.');
     }
+    if (dto.vihSida && dto.idPvvih) {
+      const [pvvihPris] = await this.db.query('SELECT patient_id FROM fm_patients_pvvih WHERE id_pvvih = ? LIMIT 1', [dto.idPvvih]);
+      if (pvvihPris) throw new ConflictException('Cet ID PVVIH est déjà attribué à un autre patient.');
+    }
     const ids = [...new Set([dto.residence, dto.lieuNaissance].filter((v): v is number => v != null))];
     if (ids.length) {
       const [lieux] = await this.db.query('SELECT COUNT(*) AS n FROM sub_prefectures WHERE id IN (?)', [ids]);
@@ -307,8 +314,8 @@ export class InfirmierAccueilService {
     const resultat = await this.db.transaction(async (t) => {
       const [{ n }] = await t.query('SELECT COUNT(*) AS n FROM patients WHERE birth_date = ?', [dateNaissance]);
       const codePatient = `DM${j}${m}${a.slice(2)}${Number(n) + 1}${ivoirien ? 225 : 100}`;
-      // Patient VIH/SIDA (anonyme) : le DM généré sert de nom dans tout le processus, sans nom ni prénom
-      const nomFinal = dto.vihSida ? codePatient : (dto.nom ?? '').trim();
+      // Patient VIH/SIDA (anonyme) : l'ID PVVIH sert d'identifiant affiché dans tout le processus, avec son DM
+      const nomFinal = dto.vihSida ? (dto.idPvvih || codePatient) : (dto.nom ?? '').trim();
       const prenomFinal = dto.vihSida ? '' : (dto.prenom ?? '').trim();
 
       const u = await t.query(
@@ -349,6 +356,12 @@ export class InfirmierAccueilService {
         ],
       );
       const patientId = Number(p.insertId);
+      if (dto.vihSida && dto.idPvvih) {
+        await t.query(
+          'INSERT INTO fm_patients_pvvih (patient_id, id_pvvih, created_at, updated_at) VALUES (?, ?, ?, ?)',
+          [patientId, dto.idPvvih, now, now],
+        );
+      }
       await t.query(
         "INSERT INTO passage_patients (libelle, hospital_id, date, patient_id, created_at, updated_at) VALUES ('Création du compte', ?, CURDATE(), ?, ?, ?)",
         [hospitalId, patientId, now, now],

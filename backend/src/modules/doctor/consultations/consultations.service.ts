@@ -97,7 +97,7 @@ export class DoctorConsultationsService {
   /** Profil médecin du compte connecté */
   async medecin(userId: number) {
     const [d] = await this.db.query(
-      `SELECT d.id, d.hospital_id, d.type_agent_id, u.name, u.prenom, h.label AS hopital, s.libelle AS service,
+      `SELECT d.id, d.hospital_id, d.type_agent_id, d.matricule, u.name, u.prenom, h.label AS hopital, s.libelle AS service,
               av.days, av.hour_start, av.hour_end
          FROM doctors d
          JOIN users u ON u.id = d.user_id
@@ -120,13 +120,18 @@ export class DoctorConsultationsService {
   async acteur(userId: number, role: 'doctor' | 'infirmier'): Promise<Ligne> {
     if (role === 'doctor') return { ...(await this.medecin(userId)), role: 'doctor' };
     const [i] = await this.db.query(
-      `SELECT i.id, i.hospital_id, u.name, u.prenom
+      `SELECT i.id, i.hospital_id, i.matricule, u.name, u.prenom
          FROM infirmiers i JOIN users u ON u.id = i.user_id
         WHERE i.user_id = ? AND i.\`delete\` = 0 LIMIT 1`,
       [userId],
     );
     if (!i) throw new NotFoundException('Profil infirmier introuvable.');
     return { ...i, role: 'infirmier' };
+  }
+
+  /** Un compte de service a un matricule généré automatiquement commençant par « SRV » */
+  private estCompteService(a: Ligne) {
+    return String(a.matricule ?? '').startsWith('SRV');
   }
 
   /** La consultation est-elle à cet agent ? Médecin : doctor_id ; infirmier·ère : à son nom et sans médecin */
@@ -533,7 +538,7 @@ export class DoctorConsultationsService {
     if (!c) throw new NotFoundException('Consultation introuvable.');
     if (!this.lisible(c, d)) throw new ForbiddenException("Cette consultation n'est pas attribuée à votre compte.");
 
-    const [[cur], prescriptions, examens, [arret], [hosp], historique] = await Promise.all([
+    const [[cur], prescriptions, examens, [arret], [hosp], historique, [personnelConsultant]] = await Promise.all([
       c.curative_id ? this.db.query('SELECT * FROM registre_consultation_curatives WHERE id = ?', [c.curative_id]) : Promise.resolve([undefined]),
       this.db.query(
         `SELECT pr.drug_id, dr.name, dr.unite, pr.quantity, pr.dosage, pr.duration, pr.route_administration, pr.health_dietetic_advice
@@ -560,6 +565,7 @@ export class DoctorConsultationsService {
           ORDER BY c2.created_at DESC LIMIT 5`,
         [c.patient_id, consultationId],
       ),
+      this.db.query('SELECT matricule, nom_prenoms, contact FROM fm_consultations_personnel WHERE consultation_id = ? LIMIT 1', [consultationId]),
     ]);
 
     const v = (k: string) => texte(cur?.[k]);
@@ -606,6 +612,16 @@ export class DoctorConsultationsService {
         : nom(demandeur.i_nom, demandeur.i_prenom)
       : null;
     return {
+      /** Compte de service : exige l'identité du personnel consultant avant l'étape Issue */
+      compteService: this.estCompteService(d),
+      /** Identité du personnel ayant réalisé la consultation (si compte de service) */
+      personnelConsultant: personnelConsultant
+        ? {
+            matricule: String(personnelConsultant.matricule),
+            nomPrenoms: String(personnelConsultant.nom_prenoms),
+            contact: String(personnelConsultant.contact),
+          }
+        : null,
       /** Télé-expertise reçue : saisie de la consultation du demandeur reprise dans le formulaire */
       repriseExpertise: reprise && !refRecue ? { par: nomDemandeur } : null,
       /** Patient référé (issue « Référence ») : saisie de l'infirmier·ère reprise, et sa fiche de référence */
@@ -2034,6 +2050,14 @@ export class DoctorConsultationsService {
     }
     if (infirmier && dto.naissance) throw new BadRequestException('La déclaration de naissance doit être faite par un médecin ou une sage-femme.');
 
+    // Compte de service : l'identité du personnel qui effectue la consultation est obligatoire
+    if (this.estCompteService(d)) {
+      const p = dto.personnelConsultant;
+      if (!p?.matricule?.trim() || !p?.nomPrenoms?.trim() || p.nomPrenoms.trim().length < 3 || !/^[0-9]{10}$/.test(p.contact ?? '')) {
+        throw new BadRequestException('Veuillez renseigner le matricule, le nom et prénoms et le contact (10 chiffres) du personnel qui fait la consultation.');
+      }
+    }
+
     // Consultation prénatale / postnatale : champs du registre de maternité (seulement pour la prestation correspondante)
     let maternite: { type: TypeMaternite; valeurs: Record<string, string | null> } | null = null;
     if (dto.maternite) {
@@ -2747,6 +2771,23 @@ export class DoctorConsultationsService {
 
     // 10. Déclaration de naissance (accouchement) : dossiers des nouveau-nés + déclaration → certificat de naissance
     const declarationNaissance = dto.naissance && mere ? await this.declarerNaissance(dto.naissance, mere, consultationId, d, now) : null;
+
+    // 11. Compte de service : enregistrement de l'identité du personnel ayant effectué la consultation
+    if (dto.personnelConsultant) {
+      await this.db.query(
+        `INSERT INTO fm_consultations_personnel (consultation_id, matricule, nom_prenoms, contact, created_at, updated_at)
+         VALUES (?, ?, ?, ?, ?, ?)
+         ON DUPLICATE KEY UPDATE matricule = VALUES(matricule), nom_prenoms = VALUES(nom_prenoms), contact = VALUES(contact), updated_at = VALUES(updated_at)`,
+        [
+          consultationId,
+          dto.personnelConsultant.matricule.trim(),
+          dto.personnelConsultant.nomPrenoms.trim(),
+          dto.personnelConsultant.contact.trim(),
+          now,
+          now,
+        ],
+      );
+    }
 
     return {
       success: true,

@@ -96,6 +96,26 @@ export class HospitalisationIssueDto {
   protocole: ProtocoleDto[];
 }
 
+/** Identité du personnel soignant réalisant la consultation depuis un compte de service */
+export class PersonnelConsultantDto {
+  @Transform(texte)
+  @IsString()
+  @IsNotEmpty({ message: 'Le matricule du personnel est obligatoire.' })
+  @Matches(/^[A-Za-z0-9-]{1,50}$/, { message: 'Le matricule ne doit contenir que des lettres, chiffres ou tirets.' })
+  matricule: string;
+
+  @Transform(texte)
+  @IsString()
+  @IsNotEmpty({ message: 'Le nom et les prénoms du personnel sont obligatoires.' })
+  @MaxLength(191)
+  nomPrenoms: string;
+
+  @Transform(texte)
+  @IsString()
+  @Matches(/^[0-9]{10}$/, { message: 'Le contact du personnel doit contenir exactement 10 chiffres.' })
+  contact: string;
+}
+
 /**
  * MÉDECIN > CONSULTATION CURATIVE (un seul envoi pour tout le formulaire en étapes)
  * Reprend Laravel : storeConsultationCurative + post-consultation (ordonnance externe, bulletin d'examen,
@@ -331,6 +351,12 @@ export class ConsultationCurativeDto {
   @ValidateNested()
   @Type(() => HospitalisationIssueDto)
   hospitalisation?: HospitalisationIssueDto;
+
+  /** Obligatoire quand la consultation est effectuée depuis un compte de service */
+  @IsOptional()
+  @ValidateNested()
+  @Type(() => PersonnelConsultantDto)
+  personnelConsultant?: PersonnelConsultantDto;
 }
 
 /** Infirmier·ère : « Envoyer au médecin » — la consultation reste ouverte et passe au médecin choisi */
