@@ -435,7 +435,7 @@ export default function FormulaireConsultation() {
       alerte.attention('Ce médicament est déjà sur l’ordonnance.');
       return;
     }
-    setV((x) => ({ ...x, medicaments: [...x.medicaments, { drugId: m.id, nom: m.nom, unite: m.unite, quantite: 1, posologie: null, duree: null, voie: null, conseil: null }] }));
+    setV((x) => ({ ...x, medicaments: [...x.medicaments, { drugId: m.id, nom: m.nom, unite: m.unite, quantite: null, posologie: null, duree: null, voie: null, conseil: null }] }));
     setRecherche('');
     setResultats([]);
   };
@@ -640,7 +640,7 @@ export default function FormulaireConsultation() {
     for (const [k, val] of Object.entries({ ...textes, imc: imcCalcule })) if (val !== null && val !== '') payload[k] = val;
     payload.medicaments = medicaments.map((m) => ({
       ...(m.drugId ? { drugId: m.drugId } : { nom: m.nom, ...(m.unite ? { unite: m.unite } : {}) }),
-      quantite: m.quantite || 1,
+      ...(m.quantite ? { quantite: m.quantite } : {}),
       ...(m.posologie ? { posologie: m.posologie } : {}),
       ...(m.duree ? { duree: m.duree } : {}),
       ...(m.voie ? { voie: m.voie } : {}),
@@ -1171,7 +1171,17 @@ export default function FormulaireConsultation() {
                                   </label>
                                   <label>
                                     <small>Quantité</small>
-                                    <input type="number" min={1} value={m.quantite} onChange={(e) => majMedicament(i, { quantite: Math.max(1, Number(e.target.value) || 1) })} />
+                                    <input
+                                      type="text"
+                                      inputMode="numeric"
+                                      value={m.quantite ?? ''}
+                                      placeholder="Ex. 2"
+                                      onChange={(e) => {
+                                        const brut = e.target.value.replace(/\D/g, '');
+                                        const n = brut ? parseInt(brut, 10) : null;
+                                        majMedicament(i, { quantite: n && n > 0 ? n : null });
+                                      }}
+                                    />
                                   </label>
                                   <label>
                                     <small>Durée</small>

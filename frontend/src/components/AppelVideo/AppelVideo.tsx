@@ -1,7 +1,7 @@
 import { motion, useMotionValue } from 'framer-motion';
 import { type LocalVideoTrack, type Participant, type RemoteTrack, type RemoteVideoTrack, Room, RoomEvent, Track } from 'livekit-client';
 import { type ReactNode, useEffect, useRef, useState } from 'react';
-import { FaCompressAlt, FaExpandAlt, FaFolderOpen, FaMicrophone, FaMicrophoneSlash, FaPhoneSlash, FaUserMd, FaVideo, FaVideoSlash } from 'react-icons/fa';
+import { FaCompressAlt, FaExpandAlt, FaFolderOpen, FaMicrophone, FaMicrophoneSlash, FaPhoneSlash, FaSyncAlt, FaUserMd, FaVideo, FaVideoSlash } from 'react-icons/fa';
 import type { AccesAppelVideo } from '../../types';
 import s from './AppelVideo.module.css';
 import DocumentsAppel, { type DocumentAppel } from './DocumentsAppel';
@@ -31,15 +31,28 @@ function messageMedia(e: unknown, appareil: 'caméra' | 'micro') {
   return `Impossible d'activer la ${appareil}${texte ? ` : ${texte}` : '.'}`;
 }
 
+/** Détecte un téléphone ou une tablette (tactile, Android, iOS, iPadOS) */
+function estMobileOuTablette() {
+  if (typeof navigator === 'undefined') return false;
+  const ua = navigator.userAgent || '';
+  if (/Android|iPhone|iPad|iPod|Tablet|Mobile/i.test(ua)) return true;
+  if (navigator.platform === 'MacIntel' && navigator.maxTouchPoints > 1) return true;
+  return typeof window !== 'undefined' && window.matchMedia?.('(pointer: coarse)').matches === true;
+}
+
 /** Active la caméra ; si la résolution par défaut est refusée par la webcam, nouvel essai en basse résolution */
-async function activerCamera(room: Room) {
+async function activerCamera(room: Room, facingMode: 'user' | 'environment' = 'user') {
   if (!navigator.mediaDevices) throw new Error('mediaDevices indisponible');
   try {
-    await room.localParticipant.setCameraEnabled(true);
+    await room.localParticipant.setCameraEnabled(true, { facingMode });
   } catch (e) {
     const nom = (e as { name?: string })?.name;
     if (nom !== 'OverconstrainedError' && nom !== 'ConstraintNotSatisfiedError') throw e;
-    await room.localParticipant.setCameraEnabled(true, { resolution: { width: 640, height: 480 } });
+    try {
+      await room.localParticipant.setCameraEnabled(true, { facingMode, resolution: { width: 640, height: 480 } });
+    } catch {
+      await room.localParticipant.setCameraEnabled(true, { resolution: { width: 640, height: 480 } });
+    }
   }
 }
 
@@ -99,6 +112,9 @@ export default function AppelVideo({ acces, onRaccrocher, reduit = false, onBasc
   const [erreur, setErreur] = useState<string | null>(null);
   const [micro, setMicro] = useState(true);
   const [camera, setCamera] = useState(true);
+  const [facingMode, setFacingMode] = useState<'user' | 'environment'>('user');
+  const [peutRetournerCamera, setPeutRetournerCamera] = useState(() => estMobileOuTablette());
+  const [changementCamera, setChangementCamera] = useState(false);
   const [maVideo, setMaVideo] = useState<LocalVideoTrack | null>(null);
   const [distants, setDistants] = useState<Distant[]>([]);
   const [dejaVu, setDejaVu] = useState(false);
@@ -208,7 +224,18 @@ export default function AppelVideo({ acces, onRaccrocher, reduit = false, onBasc
           }
         }
         try {
-          await activerCamera(room);
+          await activerCamera(room, 'user');
+          // Vérifier le nombre de caméras après autorisation (tablette / téléphone)
+          if (actif && navigator.mediaDevices?.enumerateDevices) {
+            navigator.mediaDevices
+              .enumerateDevices()
+              .then((devices) => {
+                if (!actif) return;
+                const nbCameras = devices.filter((d) => d.kind === 'videoinput').length;
+                if (nbCameras > 1) setPeutRetournerCamera(true);
+              })
+              .catch(() => undefined);
+          }
         } catch (e) {
           if (actif) {
             setCamera(false);
@@ -296,7 +323,7 @@ export default function AppelVideo({ acces, onRaccrocher, reduit = false, onBasc
         await room.localParticipant.setCameraEnabled(false);
         setCamera(false);
       } else {
-        await activerCamera(room);
+        await activerCamera(room, facingMode);
         setCamera(true);
         setAlerteMedia(null);
       }
@@ -305,6 +332,37 @@ export default function AppelVideo({ acces, onRaccrocher, reduit = false, onBasc
       setAlerteMedia(messageMedia(e, 'caméra'));
     } finally {
       majMaVideoRef.current();
+    }
+  };
+
+  /** Bascule entre la caméra avant et la caméra arrière (téléphone / tablette) */
+  const retournerCamera = async () => {
+    const room = salle.current;
+    if (!room || !camera || changementCamera) return;
+    const nouvelleFace: 'user' | 'environment' = facingMode === 'user' ? 'environment' : 'user';
+    setChangementCamera(true);
+    try {
+      const pub = room.localParticipant.getTrackPublication(Track.Source.Camera);
+      const piste = pub?.track as LocalVideoTrack | undefined;
+      if (piste) {
+        await piste.restartTrack({ facingMode: nouvelleFace });
+      } else {
+        await activerCamera(room, nouvelleFace);
+      }
+      setFacingMode(nouvelleFace);
+      setAlerteMedia(null);
+    } catch {
+      try {
+        await room.localParticipant.setCameraEnabled(false);
+        await activerCamera(room, nouvelleFace);
+        setFacingMode(nouvelleFace);
+        setAlerteMedia(null);
+      } catch (e) {
+        setAlerteMedia(messageMedia(e, 'caméra'));
+      }
+    } finally {
+      majMaVideoRef.current();
+      setChangementCamera(false);
     }
   };
 
@@ -379,7 +437,7 @@ export default function AppelVideo({ acces, onRaccrocher, reduit = false, onBasc
               <small>{texteEtat}</small>
             </div>
           )}
-          {maVideo && camera ? <VideoPiste piste={maVideo} className={s.locale} miroir /> : etat === 'connecte' && <div className={`${s.locale} ${s.localeVide}`}>{camera ? 'Caméra…' : 'Caméra coupée'}</div>}
+          {maVideo && camera ? <VideoPiste piste={maVideo} className={s.locale} miroir={facingMode === 'user'} /> : etat === 'connecte' && <div className={`${s.locale} ${s.localeVide}`}>{camera ? 'Caméra…' : 'Caméra coupée'}</div>}
           <div ref={audios} hidden />
         {alerteMedia && (
           <div className={s.alerteMedia} role="alert">
@@ -412,6 +470,18 @@ export default function AppelVideo({ acces, onRaccrocher, reduit = false, onBasc
         <button type="button" className={camera ? s.bouton : `${s.bouton} ${s.coupe}`} onClick={basculerCamera} aria-label={camera ? 'Couper la caméra' : 'Activer la caméra'} disabled={bloque}>
           {camera ? <FaVideo /> : <FaVideoSlash />}
         </button>
+        {peutRetournerCamera && (
+          <button
+            type="button"
+            className={s.bouton}
+            onClick={retournerCamera}
+            aria-label={facingMode === 'user' ? 'Passer à la caméra arrière' : 'Passer à la caméra avant'}
+            title={facingMode === 'user' ? 'Caméra arrière' : 'Caméra avant'}
+            disabled={bloque || !camera || changementCamera}
+          >
+            <FaSyncAlt />
+          </button>
+        )}
         {(partageDocs || documents.length > 0) && (
           <button
             type="button"

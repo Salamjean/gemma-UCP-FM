@@ -1633,7 +1633,7 @@ export interface MedicamentPrescrit {
   drugId: number | null;
   nom: string;
   unite: string | null;
-  quantite: number;
+  quantite: number | null;
   posologie: string | null;
   duree: string | null;
   voie: string | null;
