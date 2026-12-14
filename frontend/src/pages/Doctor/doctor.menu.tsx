@@ -9,6 +9,7 @@ import {
   InscriptionUrgenceMedecin,
   InscrirePatientMedecin,
   ParcoursMedecin,
+  DocumentParcoursMedecin,
   PermissionsMedecin,
   PlanningMedecin,
 } from './Agent';
@@ -51,6 +52,7 @@ export const doctorSpace: RoleSpace = {
         // Dossier médical du patient trouvé (Vérifier / Rechercher) et parcours d'une intervention
         { label: 'Dossier médical', path: 'patients/:id/dossier', element: <DossierMedicalMedecin /> },
         { label: 'Parcours', path: 'patients/:id/parcours/:consultationId', element: <ParcoursMedecin /> },
+        { label: 'Document du parcours', path: 'patients/:id/parcours/:consultationId/document/:type', element: <DocumentParcoursMedecin /> },
       ],
     },
     // Remplace « Appels Vidéo HD » : télémédecines programmées par l'infirmier ou demandées en ligne

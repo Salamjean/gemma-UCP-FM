@@ -342,7 +342,7 @@ export default function FormulaireAccouchement({ partie, v, onChange, reprise, n
             </label>
             <label className={s.champ}>
               <span>Tension (TA)</span>
-              <input maxLength={20} placeholder="12/8" {...texte('TA')} />
+              <input maxLength={20} placeholder="120/80" {...texte('TA')} />
             </label>
           </div>
           {champs(

@@ -14,6 +14,8 @@ import { api, uploadUrl } from '../../../services/api';
 import c from '../../../styles/espace.module.css';
 import type { InfirmierConsultationItem } from '../../../types';
 import s from './Consultations.module.css';
+import ExportExcel, { type ColonneExport } from '../../../components/ExportExcel';
+import FiltreDates, { dansPeriode, libellePeriode, suffixeFichierPeriode } from '../../../components/FiltreDates';
 import { PaginationTableau, usePagination } from '../../../components/Pagination';
 
 const deux = (n: number) => String(n).padStart(2, '0');
@@ -48,6 +50,8 @@ function initiales(nom: string): string {
 export default function Historique() {
   const [consultations, setConsultations] = useState<InfirmierConsultationItem[] | null>(null);
   const [recherche, setRecherche] = useState('');
+  const [dateDebut, setDateDebut] = useState('');
+  const [dateFin, setDateFin] = useState('');
   const [imgErreurs, setImgErreurs] = useState<Record<number, boolean>>({});
 
   useEffect(() => {
@@ -63,17 +67,32 @@ export default function Historique() {
   const filtrees = useMemo(() => {
     const q = recherche.trim().toLowerCase();
     if (!consultations) return [];
-    if (!q) return consultations;
-    return consultations.filter(
-      (c) =>
-        c.patient.code.toLowerCase().includes(q) ||
-        c.patient.nom.toLowerCase().includes(q) ||
-        c.motif.toLowerCase().includes(q) ||
-        (c.code ?? '').toLowerCase().includes(q) ||
-        c.medecin.toLowerCase().includes(q),
-    );
-  }, [consultations, recherche]);
+    return consultations.filter((item) => {
+      if (!dansPeriode(item.date ?? item.createdAt, dateDebut, dateFin)) return false;
+      if (!q) return true;
+      return (
+        item.patient.code.toLowerCase().includes(q) ||
+        item.patient.nom.toLowerCase().includes(q) ||
+        item.motif.toLowerCase().includes(q) ||
+        (item.code ?? '').toLowerCase().includes(q) ||
+        item.medecin.toLowerCase().includes(q)
+      );
+    });
+  }, [consultations, recherche, dateDebut, dateFin]);
   const pg = usePagination(filtrees);
+  const periode = libellePeriode(dateDebut, dateFin);
+  const colonnesExport: ColonneExport<InfirmierConsultationItem>[] = [
+    { titre: 'Date', valeur: (x) => dateFr(x.date) },
+    { titre: 'Heure', valeur: (x) => heureFr(x.createdAt) },
+    { titre: 'Code patient', valeur: (x) => x.patient.code },
+    { titre: 'Patient', valeur: (x) => x.patient.nom },
+    { titre: 'Motif', valeur: (x) => x.motif },
+    { titre: 'Médecin', valeur: (x) => x.medecin },
+    { titre: 'Statut', valeur: (x) => (x.terminee ? 'Terminée' : 'En attente') },
+    { titre: 'Ordonnance', valeur: (x) => ((x.nbOrdonnances ?? 0) > 0 ? 'Oui' : 'Non') },
+    { titre: 'Arrêt de travail', valeur: (x) => ((x.nbArrets ?? 0) > 0 ? 'Oui' : 'Non') },
+    { titre: "Bulletin d'examen", valeur: (x) => ((x.nbExamens ?? 0) > 0 ? 'Oui' : 'Non') },
+  ];
 
   return (
     <div className={c.page}>
@@ -83,6 +102,24 @@ export default function Historique() {
           <h1 className={c.titre}>Historique des consultations</h1>
         </div>
         <div className={c.boutons}>
+          <ExportExcel
+            fichier={`historique_consultations${suffixeFichierPeriode(dateDebut, dateFin)}`}
+            titre={periode ? `Historique des consultations (${periode})` : 'Historique des consultations'}
+            module="CONSULTATION"
+            lignes={filtrees}
+            colonnes={colonnesExport}
+            libelle={periode ? 'Exporter la période' : 'Exporter Excel'}
+          />
+          {periode && (
+            <ExportExcel
+              fichier="historique_consultations_complet"
+              titre="Historique complet des consultations"
+              module="CONSULTATION"
+              lignes={consultations ?? []}
+              colonnes={colonnesExport}
+              libelle="Tout exporter"
+            />
+          )}
           <Link to="/infirmier/consultations/nouvelles" className={c.secondaire}>
             <FaClock aria-hidden="true" /> Consultations du jour
           </Link>
@@ -104,6 +141,7 @@ export default function Historique() {
               aria-label="Rechercher une consultation"
             />
           </div>
+          <FiltreDates dateDebut={dateDebut} dateFin={dateFin} onChangeDebut={setDateDebut} onChangeFin={setDateFin} />
         </div>
 
         {consultations && consultations.length === 0 ? (

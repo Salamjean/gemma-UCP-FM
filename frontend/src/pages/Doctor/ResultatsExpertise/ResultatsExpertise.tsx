@@ -2,6 +2,8 @@ import { motion } from 'framer-motion';
 import { useEffect, useMemo, useState } from 'react';
 import { FaArrowLeft, FaBed, FaClipboardCheck, FaDownload, FaEye, FaFlask, FaHospitalAlt, FaPills, FaSearch, FaUserMd } from 'react-icons/fa';
 import { Link, useNavigate, useParams } from 'react-router-dom';
+import ExportExcel, { type ColonneExport } from '../../../components/ExportExcel';
+import FiltreDates, { dansPeriode, libellePeriode, suffixeFichierPeriode } from '../../../components/FiltreDates';
 import { PaginationTableau, usePagination } from '../../../components/Pagination';
 import { alerte, messageErreur } from '../../../services/alertes';
 import { apiResultatsExpertise } from '../../../services/api';
@@ -26,6 +28,14 @@ function BadgeEtat({ x }: { x: ResultatExpertiseItem }) {
   return <span className={`${c.badge} ${c.badgeNeutre}`}>En attente</span>;
 }
 
+/** Libellé texte de l'état d'une télé-expertise (pour l'export Excel) */
+function libelleEtat(x: ResultatExpertiseItem): string {
+  if (x.etat === 'recu') return x.lu ? 'Réponse reçue' : 'Nouvelle réponse';
+  if (x.etat === 'termine') return 'Terminée sans réponse';
+  if (x.etat === 'retard') return 'En retard';
+  return 'En attente';
+}
+
 /**
  * MÉDECIN / INFIRMIER·ÈRE > RÉSULTATS D'EXPERTISE
  * Télé-expertises demandées depuis mes consultations : expert, type (urgente < 30 min / programmée 24 à 48 h),
@@ -35,6 +45,8 @@ export function ResultatsExpertise({ espace }: { espace: Espace }) {
   const api = apiResultatsExpertise(espace);
   const [liste, setListe] = useState<ResultatExpertiseItem[] | null>(null);
   const [recherche, setRecherche] = useState('');
+  const [dateDebut, setDateDebut] = useState('');
+  const [dateFin, setDateFin] = useState('');
 
   useEffect(() => {
     let actif = true;
@@ -57,11 +69,30 @@ export function ResultatsExpertise({ espace }: { espace: Espace }) {
 
   const filtres = useMemo(() => {
     const q = recherche.trim().toLowerCase();
-    if (!liste || !q) return liste ?? [];
-    return liste.filter((x) => [x.patient.nom, x.patient.code, x.code, x.expert ?? '', x.service ?? '', x.hopital ?? ''].some((v) => v.toLowerCase().includes(q)));
-  }, [liste, recherche]);
+    return (liste ?? []).filter((x) => {
+      if (!dansPeriode(x.demandeLe, dateDebut, dateFin)) return false;
+      if (!q) return true;
+      return [x.patient.nom, x.patient.code, x.code, x.expert ?? '', x.service ?? '', x.hopital ?? ''].some((v) => v.toLowerCase().includes(q));
+    });
+  }, [liste, recherche, dateDebut, dateFin]);
   const pg = usePagination(filtres);
   const compte = (e: ResultatExpertiseItem['etat']) => (liste ?? []).filter((x) => x.etat === e).length;
+  const periode = libellePeriode(dateDebut, dateFin);
+  const colonnesExport: ColonneExport<ResultatExpertiseItem>[] = [
+    { titre: 'Date demande', valeur: (x) => (x.demandeLe ? jour(x.demandeLe) : '—') },
+    { titre: 'Heure demande', valeur: (x) => (x.demandeLe ? heure(x.demandeLe) : '—') },
+    { titre: 'Code consultation', valeur: (x) => x.code },
+    { titre: 'Code patient', valeur: (x) => x.patient.code },
+    { titre: 'Patient', valeur: (x) => x.patient.nom },
+    { titre: 'Type', valeur: (x) => (x.externe ? 'Télé-expertise externe' : 'Télé-expertise interne') },
+    { titre: 'Urgente', valeur: (x) => (x.urgente ? 'Oui' : 'Non') },
+    { titre: 'Expert', valeur: (x) => x.expert ?? (x.externe ? 'Pas encore pris en charge' : '—') },
+    { titre: 'Service', valeur: (x) => x.service },
+    { titre: 'Établissement', valeur: (x) => x.hopital },
+    { titre: 'État', valeur: (x) => libelleEtat(x) },
+    { titre: 'Date réponse', valeur: (x) => (x.etat === 'recu' && x.resultatLe ? `${jour(x.resultatLe)} à ${heure(x.resultatLe)}` : '—') },
+    { titre: 'Réponse lue', valeur: (x) => (x.etat === 'recu' && x.lu ? 'Oui' : 'Non') },
+  ];
 
   return (
     <div className={c.page}>
@@ -69,6 +100,26 @@ export function ResultatsExpertise({ espace }: { espace: Espace }) {
         <div>
           <p className={c.surtitre}>Télé-expertise</p>
           <h1 className={c.titre}>Réponses d’expertise</h1>
+        </div>
+        <div className={c.boutons}>
+          <ExportExcel
+            fichier={`reponses_expertise${suffixeFichierPeriode(dateDebut, dateFin)}`}
+            titre={periode ? `Réponses d'expertise (${periode})` : "Réponses d'expertise"}
+            module="EXPERTISE"
+            lignes={filtres}
+            colonnes={colonnesExport}
+            libelle={periode ? 'Exporter la période' : 'Exporter Excel'}
+          />
+          {periode && (
+            <ExportExcel
+              fichier="reponses_expertise_complet"
+              titre="Réponses d'expertise (complet)"
+              module="EXPERTISE"
+              lignes={liste ?? []}
+              colonnes={colonnesExport}
+              libelle="Tout exporter"
+            />
+          )}
         </div>
       </header>
 
@@ -88,6 +139,7 @@ export function ResultatsExpertise({ espace }: { espace: Espace }) {
 
       <section className={c.bloc}>
         <div className={s.barre}>
+          <FiltreDates dateDebut={dateDebut} dateFin={dateFin} onChangeDebut={setDateDebut} onChangeFin={setDateFin} />
           <div className={s.recherche}>
             <FaSearch aria-hidden="true" />
             <input placeholder="Rechercher par patient, expert, service…" value={recherche} onChange={(e) => setRecherche(e.target.value)} aria-label="Rechercher" />

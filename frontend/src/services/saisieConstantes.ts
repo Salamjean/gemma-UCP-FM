@@ -1,6 +1,6 @@
 /**
  * MASQUES DE SAISIE DES CONSTANTES — le séparateur apparaît tout seul pendant la frappe :
- *   - tension artérielle « 12/8 »  : « / » ajouté après les 2 chiffres de la systolique ;
+ *   - tension artérielle « 120/80 » : « / » ajouté après les 3 chiffres de la systolique (3 chiffres max / 3 chiffres max) ;
  *   - température « 37.2 », poids « 72.5 » : « . » ajouté après 2 chiffres ;
  *   - glycémie « 1.05 » (g/l) : « . » ajouté après 1 chiffre.
  * Effacer reste libre : quand on supprime (texte plus court qu'avant), rien n'est ajouté.
@@ -20,18 +20,18 @@ export type ChampMasque = keyof typeof FORMATS;
 
 const efface = (nouvelle: string, ancienne: string) => nouvelle.length < ancienne.length;
 
-/** « 12/8 » : chiffres et une seule barre ; 2 chiffres max de chaque côté */
+/** « 120/80 » : chiffres et une seule barre ; 3 chiffres max de chaque côté */
 function masqueTension(nouvelle: string, ancienne: string) {
   const brut = nouvelle.replace(/[^\d/]/g, '');
   const [avant, ...reste] = brut.split('/');
-  const sys = avant.slice(0, 2);
-  const apresBarre = reste.join('').slice(0, 2);
+  const sys = avant.slice(0, 3);
+  const apresBarre = reste.join('').slice(0, 3);
   const barreTapee = reste.length > 0;
   // Chiffres tapés au-delà de la systolique sans barre (saisie rapide, collage) → passent après la barre
-  const debordement = avant.slice(2);
-  if (efface(nouvelle, ancienne)) return barreTapee ? `${sys}/${apresBarre}` : sys + (debordement ? `/${debordement.slice(0, 2)}` : '');
-  if (barreTapee || debordement) return `${sys}/${(debordement + apresBarre).slice(0, 2)}`;
-  return sys.length === 2 ? `${sys}/` : sys;
+  const debordement = avant.slice(3);
+  if (efface(nouvelle, ancienne)) return barreTapee ? `${sys}/${apresBarre}` : sys + (debordement ? `/${debordement.slice(0, 3)}` : '');
+  if (barreTapee || debordement) return `${sys}/${(debordement + apresBarre).slice(0, 3)}`;
+  return sys.length === 3 ? `${sys}/` : sys;
 }
 
 /** Nombre décimal : point ajouté après `entiers` chiffres, `decimales` chiffres après le point */

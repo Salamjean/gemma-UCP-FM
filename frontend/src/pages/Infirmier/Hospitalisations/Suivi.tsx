@@ -19,7 +19,7 @@ const dateFr = (x: string | null) => {
 
 /** Paramètres de surveillance (tous obligatoires, comme Laravel) */
 const PARAMETRES: { k: keyof AjouterSurveillancePayload; libelle: string; unite: string; placeholder: string }[] = [
-  { k: 'ta', libelle: 'TA', unite: 'mmHg', placeholder: '12/8' },
+  { k: 'ta', libelle: 'TA', unite: 'mmHg', placeholder: '120/80' },
   { k: 'temperature', libelle: 'T°', unite: '°C', placeholder: '37.2' },
   { k: 'pouls', libelle: 'Pouls', unite: 'bpm', placeholder: '78' },
   { k: 'diurese', libelle: 'Diurèse', unite: 'ml', placeholder: '500' },

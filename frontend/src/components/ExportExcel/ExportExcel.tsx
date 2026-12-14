@@ -37,6 +37,8 @@ interface Props<T> {
   charger?: () => Promise<T[]>;
   /** Module du journal d'audit, ex. "PATIENT" */
   module: string;
+  /** Libellé personnalisé du bouton (défaut : « Exporter Excel ») */
+  libelle?: string;
 }
 
 const BLEU = 'FF1F6FC6';
@@ -52,7 +54,7 @@ const aujourdhui = () => {
  * puis trace l'export dans le journal d'audit (EXPORT_EXCEL), comme Laravel.
  * La bibliothèque exceljs n'est chargée qu'au clic.
  */
-export default function ExportExcel<T>({ fichier, titre, colonnes, feuilles, lignes: lignesAffichees, charger, module }: Props<T>) {
+export default function ExportExcel<T>({ fichier, titre, colonnes, feuilles, lignes: lignesAffichees, charger, module, libelle = 'Exporter Excel' }: Props<T>) {
   const [envoi, setEnvoi] = useState(false);
 
   const exporter = async () => {
@@ -127,8 +129,8 @@ export default function ExportExcel<T>({ fichier, titre, colonnes, feuilles, lig
   };
 
   return (
-    <button type="button" className={c.secondaire} onClick={exporter} disabled={envoi} title="Télécharger les lignes affichées au format Excel">
-      <FaFileExcel aria-hidden="true" style={{ color: '#1d6f42' }} /> {envoi ? 'Export…' : 'Exporter Excel'}
+    <button type="button" className={c.secondaire} onClick={exporter} disabled={envoi} title="Télécharger au format Excel">
+      <FaFileExcel aria-hidden="true" style={{ color: '#1d6f42' }} /> {envoi ? 'Export…' : libelle}
     </button>
   );
 }

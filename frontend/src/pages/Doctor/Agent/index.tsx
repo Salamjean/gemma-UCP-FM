@@ -5,7 +5,7 @@ import ChoixInscription from '../../Infirmier/Accueil/ChoixInscription';
 import PermissionsAgent from '../../Infirmier/Permissions/Permissions';
 import PlanningAgent from '../../Infirmier/Planning/Planning';
 import DossierMedical from '../../Infirmier/GestionPatients/DossierMedical/DossierMedical';
-import Parcours from '../../Infirmier/GestionPatients/Parcours/Parcours';
+import Parcours, { DocumentParcours } from '../../Infirmier/GestionPatients/Parcours/Parcours';
 
 /**
  * MÉDECIN / SAGE-FEMME : pages partagées avec l'espace infirmier (même affichage, API /api/doctor/…)
@@ -21,3 +21,4 @@ export const PermissionsMedecin = () => <PermissionsAgent espace="medecin" />;
 export const PlanningMedecin = () => <PlanningAgent espace="medecin" />;
 export const DossierMedicalMedecin = () => <DossierMedical espace="medecin" />;
 export const ParcoursMedecin = () => <Parcours espace="medecin" />;
+export const DocumentParcoursMedecin = () => <DocumentParcours espace="medecin" />;

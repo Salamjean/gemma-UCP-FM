@@ -31,11 +31,10 @@ class JournalExportDto {
 /**
  * /api/exports — les exports Excel sont générés dans le navigateur (lignes déjà affichées) ;
  * cette route les trace dans le journal d'audit (EXPORT_EXCEL), comme Laravel le fait pour ses exports.
- * Réservée à l'admin UCP-FM et aux hôpitaux.
  */
 @Controller('exports')
 @UseGuards(JwtAuthGuard, RolesGuard)
-@Roles(ADMIN_ROLE, 'hospital')
+@Roles(ADMIN_ROLE, 'hospital', 'doctor', 'infirmier')
 export class ExportsController {
   constructor(
     @InjectDataSource() private readonly db: DataSource,
@@ -45,8 +44,18 @@ export class ExportsController {
   @Post('journal')
   @HttpCode(200)
   async journal(@Req() req: Request & { user: JwtPayload }, @Body() dto: JournalExportDto) {
-    // Hôpital : le sien ; admin : l'hôpital ouvert (en-tête X-Hopital-Id) s'il y en a un
-    const hospitalId = req.user.role === 'hospital' ? await hopitalDuCompte(this.db, req.user.sub) : hopitalDemande(req);
+    let hospitalId: number | null = null;
+    if (req.user.role === 'hospital') {
+      hospitalId = await hopitalDuCompte(this.db, req.user.sub);
+    } else if (req.user.role === 'doctor') {
+      const [d] = await this.db.query('SELECT hospital_id FROM doctors WHERE user_id = ? AND deleted_at IS NULL LIMIT 1', [req.user.sub]);
+      hospitalId = d?.hospital_id ? Number(d.hospital_id) : null;
+    } else if (req.user.role === 'infirmier') {
+      const [i] = await this.db.query('SELECT hospital_id FROM infirmiers WHERE user_id = ? AND `delete` = 0 LIMIT 1', [req.user.sub]);
+      hospitalId = i?.hospital_id ? Number(i.hospital_id) : null;
+    } else {
+      hospitalId = hopitalDemande(req);
+    }
     await this.audit.log(contexteAudit(req), 'EXPORT_EXCEL', dto.module, dto.description, undefined, hospitalId);
     return { success: true };
   }

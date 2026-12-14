@@ -421,6 +421,251 @@
   color: var(--dash-muted);
 }
 
+/* --- Documents imprimables (PDF) & fichiers joints --- */
+.blocDocs {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  margin-top: 14px;
+  padding-top: 12px;
+  border-top: 1px solid #eef1f7;
+}
+
+.blocDocs .sousTitre {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+}
+
+.liensDocs {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+
+.lienDoc {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  padding: 8px 12px;
+  border-radius: 10px;
+  background: #eaf3fe;
+  color: #1f6fc6;
+  font-size: 0.82rem;
+  font-weight: 600;
+  text-decoration: none;
+  transition: background 0.15s, color 0.15s;
+}
+
+.lienDoc:hover {
+  background: #1f6fc6;
+  color: #ffffff;
+}
+
+.lienDoc small {
+  padding: 2px 6px;
+  border-radius: 999px;
+  background: rgba(255, 255, 255, 0.72);
+  color: #1f6fc6;
+  font-size: 0.7rem;
+  font-weight: 600;
+}
+
+.listeFichiers {
+  list-style: none;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.fichierItem {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 10px;
+  padding: 10px 12px;
+  border-radius: 10px;
+  background: #f6f8fc;
+}
+
+.fichierIcone {
+  display: grid;
+  place-items: center;
+  flex-shrink: 0;
+  width: 34px;
+  height: 34px;
+  border-radius: 8px;
+  background: #eaf3fe;
+  color: #1f6fc6;
+  font-size: 0.95rem;
+}
+
+.fichierMeta {
+  flex: 1;
+  min-width: 140px;
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+
+.fichierMeta strong {
+  font-size: 0.84rem;
+  color: var(--dash-text);
+  overflow-wrap: anywhere;
+}
+
+.fichierMeta small {
+  font-size: 0.74rem;
+  color: var(--dash-muted);
+  overflow-wrap: anywhere;
+}
+
+.fichierActions {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  flex-shrink: 0;
+}
+
+.boutonFichier {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  height: 32px;
+  padding: 0 10px;
+  border: 1px solid #d9e2f0;
+  border-radius: 8px;
+  background: #ffffff;
+  color: var(--dash-text);
+  font-size: 0.78rem;
+  font-weight: 600;
+  cursor: pointer;
+  transition: background 0.15s, border-color 0.15s, color 0.15s;
+}
+
+.boutonFichier:hover:not(:disabled) {
+  border-color: #1f6fc6;
+  color: #1f6fc6;
+  background: #f0f6ff;
+}
+
+.boutonTelecharger {
+  background: #eaf3fe;
+  border-color: transparent;
+  color: #1f6fc6;
+}
+
+.boutonTelecharger:hover:not(:disabled) {
+  background: #1f6fc6;
+  border-color: #1f6fc6;
+  color: #ffffff;
+}
+
+.boutonFichier:disabled {
+  opacity: 0.6;
+  cursor: wait;
+}
+
+/* --- Modale d'aperçu PDF / image --- */
+.modaleFond {
+  position: fixed;
+  inset: 0;
+  z-index: 1000;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: 20px;
+  background: rgba(15, 23, 42, 0.68);
+}
+
+.modaleContenu {
+  display: flex;
+  flex-direction: column;
+  width: min(980px, 100%);
+  height: min(86vh, 860px);
+  border-radius: 14px;
+  background: #ffffff;
+  overflow: hidden;
+  box-shadow: 0 20px 50px rgba(15, 23, 42, 0.25);
+}
+
+.modaleEntete {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  padding: 14px 18px;
+  border-bottom: 1px solid #e6ebf4;
+  background: #f8fafd;
+}
+
+.modaleTitre {
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+}
+
+.modaleTitre strong {
+  font-size: 0.95rem;
+  color: var(--dash-text);
+}
+
+.modaleTitre small {
+  font-size: 0.76rem;
+  color: var(--dash-muted);
+}
+
+.modaleBoutons {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.modaleFermer {
+  display: grid;
+  place-items: center;
+  width: 36px;
+  height: 36px;
+  border: none;
+  border-radius: 8px;
+  background: #eef1f7;
+  color: var(--dash-text);
+  cursor: pointer;
+}
+
+.modaleFermer:hover {
+  background: #fde0e6;
+  color: #c4213f;
+}
+
+.modaleCorps {
+  flex: 1;
+  min-height: 0;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  background: #f1f4f9;
+  overflow: auto;
+  padding: 12px;
+}
+
+.apercuPdf {
+  width: 100%;
+  height: 100%;
+  border: none;
+  border-radius: 8px;
+  background: #ffffff;
+}
+
+.apercuImage {
+  max-width: 100%;
+  max-height: 100%;
+  object-fit: contain;
+  border-radius: 8px;
+  box-shadow: 0 4px 16px rgba(15, 23, 42, 0.12);
+}
+
 @media (max-width: 1200px) {
   .bandeau {
     grid-template-columns: auto minmax(0, 1fr) auto;

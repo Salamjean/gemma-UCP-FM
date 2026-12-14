@@ -28,6 +28,32 @@
   font-weight: 600;
 }
 
+.barreHistorique {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  margin-bottom: 16px;
+}
+
+.filtresLigne {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  width: 100%;
+}
+
+.rechercheLarge {
+  flex: 1;
+  width: auto;
+  min-width: 200px;
+}
+
+@media (max-width: 760px) {
+  .filtresLigne {
+    flex-wrap: wrap;
+  }
+}
+
 .recherche {
   display: flex;
   align-items: center;

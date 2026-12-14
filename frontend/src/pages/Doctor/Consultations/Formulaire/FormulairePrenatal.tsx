@@ -347,7 +347,7 @@ export default function FormulairePrenatal({ partie, v, onChange, reprise }: Pro
           <div className={s.troisColonnes}>
             <label className={s.champ}>
               <span>Tension artérielle (mmHg)</span>
-              <input maxLength={20} placeholder="12/8" {...texte('ta')} />
+              <input maxLength={20} placeholder="120/80" {...texte('ta')} />
             </label>
             <label className={s.champ}>
               <span>Pouls (bpm)</span>

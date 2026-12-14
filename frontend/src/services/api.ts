@@ -198,6 +198,17 @@ const qs = (p: object) => {
   return t ? `?${t}` : '';
 };
 
+/** Lit un fichier protégé en Blob (aperçu image / PDF dans le navigateur) */
+async function lireBlob(path: string): Promise<Blob> {
+  const token = tokenStorage.get();
+  const res = await appelReseau(`${BASE_URL}${path}`, { headers: { ...(token ? { Authorization: `Bearer ${token}` } : {}), ...enteteHopital(path) } });
+  if (!res.ok) {
+    const body = await res.json().catch(() => null);
+    throw new Error(body?.message ?? `Erreur ${res.status}`);
+  }
+  return res.blob();
+}
+
 /** Télécharge un fichier protégé (jeton dans l'en-tête) et l'enregistre sur l'ordinateur */
 async function telecharger(path: string, nomParDefaut: string): Promise<void> {
   const token = tokenStorage.get();
@@ -269,6 +280,14 @@ const agentSante = (prefixe: 'infirmier' | 'doctor' | 'regulateur') => ({
     /** Dossier médical complet (toutes les consultations, tous établissements) */
     dossier: (id: number) => request<DossierMedical>(`/${prefixe}/patients/${id}/dossier`),
     parcours: (id: number, consultationId: number) => request<ParcoursIntervention>(`/${prefixe}/patients/${id}/parcours/${consultationId}`),
+    /** Documents imprimables (ordonnance, examens, arrêt) d'une consultation du parcours */
+    documentsParcours: (id: number, consultationId: number) => request<DocumentsConsultation>(`/${prefixe}/patients/${id}/parcours/${consultationId}/documents`),
+    /** Télécharger un fichier joint d'une consultation depuis le parcours */
+    telechargerFichierParcours: (id: number, consultationId: number, docId: string, nom: string) =>
+      telecharger(`/${prefixe}/patients/${id}/parcours/${consultationId}/fichiers/${encodeURIComponent(docId)}`, nom),
+    /** Charger un fichier joint en Blob pour l'aperçu (PDF / image) */
+    apercuFichierParcours: (id: number, consultationId: number, docId: string) =>
+      lireBlob(`/${prefixe}/patients/${id}/parcours/${consultationId}/fichiers/${encodeURIComponent(docId)}?apercu=1`),
     modifier: (id: number, data: MiseAJourPatientSaisie) =>
       request<{ success: boolean; message: string; nomComplet: string }>(`/${prefixe}/patients/${id}`, { method: 'PUT', body: JSON.stringify(data) }),
   },

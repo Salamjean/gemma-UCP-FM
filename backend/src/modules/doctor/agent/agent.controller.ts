@@ -1,5 +1,5 @@
-import { Body, Controller, Get, Param, ParseIntPipe, Post, Query, Req, UseGuards, Put } from '@nestjs/common';
-import type { Request } from 'express';
+import { Body, Controller, Get, Param, ParseIntPipe, Post, Query, Req, Res, UseGuards, Put } from '@nestjs/common';
+import type { Request, Response } from 'express';
 import { contexteAudit } from '../../../common/audit/audit.service';
 import type { JwtPayload } from '../../auth/auth.service';
 import { JwtAuthGuard } from '../../auth/jwt-auth.guard';
@@ -67,6 +67,28 @@ export class DoctorAgentController {
   @Get('patients/:id/parcours/:consultationId')
   parcours(@Req() req: Req_, @Param('id', ParseIntPipe) id: number, @Param('consultationId', ParseIntPipe) consultationId: number) {
     return this.dossiers.parcours(req.user.sub, id, consultationId, 'doctor');
+  }
+
+  /** Documents imprimables (ordonnance, examens, arrêt) d'une consultation du parcours */
+  @Get('patients/:id/parcours/:consultationId/documents')
+  documentsParcours(@Req() req: Req_, @Param('id', ParseIntPipe) id: number, @Param('consultationId', ParseIntPipe) consultationId: number) {
+    return this.dossiers.documentsParcours(req.user.sub, id, consultationId, 'doctor');
+  }
+
+  /** Fichier joint d'une consultation du parcours (aperçu ou téléchargement) */
+  @Get('patients/:id/parcours/:consultationId/fichiers/:docId')
+  async fichierParcours(
+    @Req() req: Req_,
+    @Res() res: Response,
+    @Param('id', ParseIntPipe) id: number,
+    @Param('consultationId', ParseIntPipe) consultationId: number,
+    @Param('docId') docId: string,
+    @Query('apercu') apercu?: string,
+  ) {
+    const { doc, contenu } = await this.dossiers.lireFichierParcours(req.user.sub, id, consultationId, docId, 'doctor');
+    res.setHeader('Content-Type', doc.type || 'application/octet-stream');
+    res.setHeader('Content-Disposition', `${apercu === '1' ? 'inline' : 'attachment'}; filename="${encodeURIComponent(doc.nom)}"`);
+    res.send(contenu);
   }
 
   @Get('patients/:id/identite')

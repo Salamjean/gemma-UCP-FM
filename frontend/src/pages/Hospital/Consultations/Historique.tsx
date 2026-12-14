@@ -16,7 +16,8 @@ import type { ConsultationHopital } from '../../../types';
 import styles from './Consultations.module.css';
 import { baseHopital } from '../../../services/contexteHopital';
 import { formatDateFr, formatHeureFr } from './Nouvelles';
-import ExportExcel from '../../../components/ExportExcel';
+import ExportExcel, { type ColonneExport } from '../../../components/ExportExcel';
+import FiltreDates, { dansPeriode, libellePeriode, suffixeFichierPeriode } from '../../../components/FiltreDates';
 import { PaginationTableau, usePagination } from '../../../components/Pagination';
 
 type Filtre = 'toutes' | 'terminees' | 'en-cours';
@@ -29,6 +30,8 @@ export default function Historique() {
   const [consultations, setConsultations] = useState<ConsultationHopital[] | null>(null);
   const [recherche, setRecherche] = useState('');
   const [filtre, setFiltre] = useState<Filtre>('toutes');
+  const [dateDebut, setDateDebut] = useState('');
+  const [dateFin, setDateFin] = useState('');
 
   useEffect(() => {
     api.hospital.consultations
@@ -55,13 +58,27 @@ export default function Historique() {
     return (consultations ?? []).filter((item) => {
       if (filtre === 'terminees' && !item.terminee) return false;
       if (filtre === 'en-cours' && item.terminee) return false;
+      if (!dansPeriode(item.date ?? item.createdAt, dateDebut, dateFin)) return false;
       if (!q) return true;
       return [item.patient.code, item.patient.nom, item.motif, item.motifDetail, item.medecin, item.code].some((v) =>
         v?.toLowerCase().includes(q),
       );
     });
-  }, [consultations, recherche, filtre]);
+  }, [consultations, recherche, filtre, dateDebut, dateFin]);
   const pg = usePagination(filtres);
+  const periode = libellePeriode(dateDebut, dateFin);
+  const colonnesExport: ColonneExport<ConsultationHopital>[] = [
+    { titre: 'Date', valeur: (x) => formatDateFr(x.date) },
+    { titre: 'Heure', valeur: (x) => (x.createdAt ? formatHeureFr(x.createdAt) : null) },
+    { titre: 'Référence', valeur: (x) => x.patient.code },
+    { titre: 'Patient', valeur: (x) => x.patient.nom },
+    { titre: 'Motif', valeur: (x) => x.motif },
+    { titre: 'Médecin', valeur: (x) => x.medecin },
+    { titre: 'Statut', valeur: (x) => (x.terminee ? 'Terminée' : 'En cours') },
+    { titre: 'Ordonnance', valeur: (x) => ((x.nbOrdonnances ?? 0) > 0 ? 'Oui' : 'Non') },
+    { titre: 'Arrêt de travail', valeur: (x) => ((x.nbArrets ?? 0) > 0 ? 'Oui' : 'Non') },
+    { titre: "Bulletin d'examen", valeur: (x) => ((x.nbExamens ?? 0) > 0 ? 'Oui' : 'Non') },
+  ];
 
   const compteurs = consultations
     ? [
@@ -87,23 +104,23 @@ export default function Historique() {
         </div>
         <div className={c.boutons}>
           <ExportExcel
-            fichier="historique_consultations"
-            titre="Historique des consultations"
+            fichier={`historique_consultations${suffixeFichierPeriode(dateDebut, dateFin)}`}
+            titre={periode ? `Historique des consultations (${periode})` : 'Historique des consultations'}
             module="CONSULTATION"
             lignes={filtres}
-            colonnes={[
-              { titre: 'Date', valeur: (x) => formatDateFr(x.date) },
-              { titre: 'Heure', valeur: (x) => (x.createdAt ? formatHeureFr(x.createdAt) : null) },
-              { titre: 'Référence', valeur: (x) => x.patient.code },
-              { titre: 'Patient', valeur: (x) => x.patient.nom },
-              { titre: 'Motif', valeur: (x) => x.motif },
-              { titre: 'Médecin', valeur: (x) => x.medecin },
-              { titre: 'Statut', valeur: (x) => (x.terminee ? 'Terminée' : 'En cours') },
-              { titre: 'Ordonnances', valeur: (x) => x.nbOrdonnances ?? 0 },
-              { titre: 'Arrêts de travail', valeur: (x) => x.nbArrets ?? 0 },
-              { titre: "Bulletins d'examen", valeur: (x) => x.nbExamens ?? 0 },
-            ]}
+            colonnes={colonnesExport}
+            libelle={periode ? 'Exporter la période' : 'Exporter Excel'}
           />
+          {periode && (
+            <ExportExcel
+              fichier="historique_consultations_complet"
+              titre="Historique complet des consultations"
+              module="CONSULTATION"
+              lignes={consultations ?? []}
+              colonnes={colonnesExport}
+              libelle="Tout exporter"
+            />
+          )}
         </div>
       </header>
 
@@ -139,6 +156,7 @@ export default function Historique() {
               aria-label="Rechercher dans l’historique"
             />
           </label>
+          <FiltreDates dateDebut={dateDebut} dateFin={dateFin} onChangeDebut={setDateDebut} onChangeFin={setDateFin} />
           <div className={styles.onglets} role="tablist" aria-label="Filtrer par statut">
             {FILTRES.map((f) => (
               <button

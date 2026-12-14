@@ -1,0 +1,71 @@
+.groupe {
+  display: inline-flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+}
+
+.champDate {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  height: 40px;
+  padding: 0 11px;
+  border-radius: 10px;
+  background: #f3f5fb;
+  border: 1px solid #e2e8f0;
+  color: var(--dash-muted);
+  font-size: 0.82rem;
+  transition: border-color 0.15s, background 0.15s, box-shadow 0.15s;
+}
+
+.champDate:focus-within {
+  background: #ffffff;
+  border-color: var(--dash-blue);
+  box-shadow: 0 0 0 3px rgba(31, 111, 198, 0.12);
+}
+
+.champDate svg {
+  font-size: 0.82rem;
+  color: var(--dash-muted);
+  flex-shrink: 0;
+}
+
+.champDate span {
+  font-weight: 600;
+  font-size: 0.78rem;
+  color: var(--dash-muted);
+  white-space: nowrap;
+}
+
+.champDate input {
+  border: none;
+  outline: none;
+  background: transparent;
+  font: inherit;
+  font-size: 0.83rem;
+  color: var(--dash-text);
+  cursor: pointer;
+}
+
+.effacer {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  height: 40px;
+  padding: 0 11px;
+  border: 1px solid #e2e8f0;
+  border-radius: 10px;
+  background: #ffffff;
+  color: var(--dash-muted);
+  font-size: 0.8rem;
+  font-weight: 500;
+  cursor: pointer;
+  transition: color 0.15s, border-color 0.15s, background 0.15s;
+}
+
+.effacer:hover {
+  color: #c4213f;
+  border-color: #f4b4c0;
+  background: #fff5f7;
+}

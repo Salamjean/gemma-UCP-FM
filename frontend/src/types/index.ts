@@ -1471,6 +1471,17 @@ export interface EtapeParcours {
   faite: boolean;
 }
 
+export interface FichierParcours {
+  id: string;
+  consultationId: number;
+  libelle: string;
+  nom: string;
+  type: string;
+  taille: number;
+  nature: 'demande' | 'resultat';
+  ajouteLe: string;
+}
+
 export interface ParcoursIntervention {
   id: number;
   code: string;
@@ -1488,6 +1499,8 @@ export interface ParcoursIntervention {
   examen: { motif: string; examenPhysique: string | null; diagnostic: string | null; observationInfirmiere: string | null };
   ordonnances: InterventionDossier['ordonnances'];
   documents: InterventionDossier['documents'];
+  /** Pièces jointes et fichiers de la consultation (demande et résultat d'expertise) */
+  fichiers?: FichierParcours[];
   issue: { libelle: string; justification: string | null };
   registre: { code: string; type: string | null; antecedents: NonNullable<InterventionDossier['antecedents']> } | null;
   etapes: EtapeParcours[];

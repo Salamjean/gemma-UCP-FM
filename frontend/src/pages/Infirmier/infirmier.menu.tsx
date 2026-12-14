@@ -16,7 +16,7 @@ import { ProgrammerTelemedecineInfirmier } from '../Doctor/Telemedecine/Programm
 import type { AuthUser } from '../../types';
 import { AffecterPatient, ChoixInscription, InscriptionUrgence, InscrirePatient } from './Accueil';
 import * as Consultations from './Consultations';
-import { DossierMedical, ListePatients, ParcoursIntervention } from './GestionPatients';
+import { DossierMedical, ListePatients, ParcoursIntervention, DocumentParcours } from './GestionPatients';
 import * as Hospitalisations from './Hospitalisations';
 import { Permissions } from './Permissions';
 import { Planning } from './Planning';
@@ -59,6 +59,7 @@ export const infirmierSpace: RoleSpace = {
         { label: 'Rechercher et affecter', path: 'patients/affecter', element: <AffecterPatient /> },
         { label: 'Dossier médical', path: 'patients/:id/dossier', element: <DossierMedical /> },
         { label: 'Parcours', path: 'patients/:id/parcours/:consultationId', element: <ParcoursIntervention /> },
+        { label: 'Document du parcours', path: 'patients/:id/parcours/:consultationId/document/:type', element: <DocumentParcours /> },
         // « Consulter » : même formulaire de consultation que le médecin (ici car ce groupe est visible pour tous les infirmiers)
         { label: 'Consultation', path: 'consultations/medicale/:id', element: <Consultations.ConsultationMedicale /> },
         { label: 'Document', path: 'consultations/medicale/:id/document/:type', element: <Consultations.DocumentConsultationMedicale /> },

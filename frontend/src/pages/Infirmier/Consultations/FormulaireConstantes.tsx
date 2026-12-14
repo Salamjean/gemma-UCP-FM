@@ -414,7 +414,7 @@ export default function FormulaireConstantes() {
       icone: MdMonitorHeart,
       valeur: tensionArterielle,
       onChange: setTensionArterielle,
-      placeholder: '12/8',
+      placeholder: '120/80',
       type: 'texte',
       repere: repereTension(tensionArterielle),
     },

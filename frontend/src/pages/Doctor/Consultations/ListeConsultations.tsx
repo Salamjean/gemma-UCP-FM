@@ -10,6 +10,8 @@ import c from '../../../styles/espace.module.css';
 import type { DoctorConsultationItem } from '../../../types';
 import { age, initiales } from '../../Infirmier/GestionPatients/DossierMedical/outils';
 import s from './Consultations.module.css';
+import ExportExcel, { type ColonneExport } from '../../../components/ExportExcel';
+import FiltreDates, { dansPeriode, libellePeriode, suffixeFichierPeriode } from '../../../components/FiltreDates';
 import { PaginationTableau, usePagination } from '../../../components/Pagination';
 
 const p2 = (n: number) => String(n).padStart(2, '0');
@@ -56,6 +58,8 @@ interface Props {
 export default function ListeConsultations({ surtitre, titre, description, charger, historique, actualiser, videTitre, videTexte, icone: Icone = FaStethoscope }: Props) {
   const [liste, setListe] = useState<DoctorConsultationItem[] | null>(null);
   const [recherche, setRecherche] = useState('');
+  const [dateDebut, setDateDebut] = useState('');
+  const [dateFin, setDateFin] = useState('');
 
   useEffect(() => {
     let actif = true;
@@ -77,10 +81,29 @@ export default function ListeConsultations({ surtitre, titre, description, charg
 
   const filtrees = useMemo(() => {
     const q = recherche.trim().toLowerCase();
-    if (!liste || !q) return liste ?? [];
-    return liste.filter((x) => [x.patient.nom, x.patient.code, x.code, x.motif, x.prestation].some((v) => v.toLowerCase().includes(q)));
-  }, [liste, recherche]);
+    return (liste ?? []).filter((x) => {
+      if (historique && !dansPeriode(x.creeLe || x.date, dateDebut, dateFin)) return false;
+      if (!q) return true;
+      return [x.patient.nom, x.patient.code, x.code, x.motif, x.prestation].some((v) => v.toLowerCase().includes(q));
+    });
+  }, [liste, recherche, historique, dateDebut, dateFin]);
   const pg = usePagination(filtrees);
+  const periode = historique ? libellePeriode(dateDebut, dateFin) : null;
+  const colonnesExport: ColonneExport<DoctorConsultationItem>[] = [
+    { titre: 'Date', valeur: (x) => jour(x.creeLe) },
+    { titre: 'Heure', valeur: (x) => heure(x.creeLe) },
+    { titre: 'Code consultation', valeur: (x) => x.code },
+    { titre: 'Code patient', valeur: (x) => x.patient.code },
+    { titre: 'Patient', valeur: (x) => x.patient.nom },
+    { titre: 'Prestation', valeur: (x) => x.prestation },
+    { titre: 'Motif', valeur: (x) => x.motif },
+    { titre: 'Issue / Statut', valeur: (x) => (x.terminee ? (x.issue ?? 'Terminée') : 'Non terminée') },
+    { titre: 'Urgence', valeur: (x) => (x.urgence ? 'Oui' : 'Non') },
+    { titre: 'Ordonnance', valeur: (x) => (x.documents.ordonnance ? 'Oui' : 'Non') },
+    { titre: "Bulletin d'examen", valeur: (x) => (x.documents.examen ? 'Oui' : 'Non') },
+    { titre: 'Arrêt de travail', valeur: (x) => (x.documents.arret ? 'Oui' : 'Non') },
+    { titre: 'Hospitalisation', valeur: (x) => (x.documents.hospitalisation ? 'Oui' : 'Non') },
+  ];
 
   return (
     <div className={c.page}>
@@ -89,19 +112,57 @@ export default function ListeConsultations({ surtitre, titre, description, charg
           <p className={c.surtitre}>{surtitre}</p>
           <h1 className={c.titre}>{titre}</h1>
         </div>
+        {historique && (
+          <div className={c.boutons}>
+            <ExportExcel
+              fichier={`historique_consultations${suffixeFichierPeriode(dateDebut, dateFin)}`}
+              titre={periode ? `Historique des consultations (${periode})` : 'Historique des consultations'}
+              module="CONSULTATION"
+              lignes={filtrees}
+              colonnes={colonnesExport}
+              libelle={periode ? 'Exporter la période' : 'Exporter Excel'}
+            />
+            {periode && (
+              <ExportExcel
+                fichier="historique_consultations_complet"
+                titre="Historique complet des consultations"
+                module="CONSULTATION"
+                lignes={liste ?? []}
+                colonnes={colonnesExport}
+                libelle="Tout exporter"
+              />
+            )}
+          </div>
+        )}
       </header>
 
       <section className={c.bloc}>
-        <div className={s.barre}>
-          <p className={s.description}>
-            {description}
-            {liste && <span className={s.compte}>{liste.length}</span>}
-          </p>
-          <label className={s.recherche}>
-            <FaSearch aria-hidden="true" />
-            <input type="search" placeholder="Patient, code, motif…" value={recherche} onChange={(e) => setRecherche(e.target.value)} aria-label="Rechercher" />
-          </label>
-        </div>
+        {historique ? (
+          <div className={s.barreHistorique}>
+            <p className={s.description}>
+              {description}
+              {liste && <span className={s.compte}>{periode || recherche.trim() ? `${filtrees.length} / ${liste.length}` : liste.length}</span>}
+            </p>
+            <div className={s.filtresLigne}>
+              <label className={`${s.recherche} ${s.rechercheLarge}`}>
+                <FaSearch aria-hidden="true" />
+                <input type="search" placeholder="Patient, code, motif…" value={recherche} onChange={(e) => setRecherche(e.target.value)} aria-label="Rechercher" />
+              </label>
+              <FiltreDates dateDebut={dateDebut} dateFin={dateFin} onChangeDebut={setDateDebut} onChangeFin={setDateFin} />
+            </div>
+          </div>
+        ) : (
+          <div className={s.barre}>
+            <p className={s.description}>
+              {description}
+              {liste && <span className={s.compte}>{liste.length}</span>}
+            </p>
+            <label className={s.recherche}>
+              <FaSearch aria-hidden="true" />
+              <input type="search" placeholder="Patient, code, motif…" value={recherche} onChange={(e) => setRecherche(e.target.value)} aria-label="Rechercher" />
+            </label>
+          </div>
+        )}
 
         {liste && liste.length === 0 ? (
           <div className={s.vide}>

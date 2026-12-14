@@ -9,16 +9,24 @@ import {
   FaCheck,
   FaClipboardCheck,
   FaDoorOpen,
+  FaDownload,
+  FaExternalLinkAlt,
+  FaEye,
   FaFileAlt,
+  FaFileImage,
   FaFileMedicalAlt,
+  FaFilePdf,
   FaFlagCheckered,
+  FaFlask,
   FaHeartbeat,
   FaHospital,
   FaNotesMedical,
+  FaPaperclip,
   FaPills,
   FaRoute,
   FaSignInAlt,
   FaStethoscope,
+  FaTimes,
   FaUserMd,
   FaUserNurse,
   FaUsers,
@@ -28,7 +36,8 @@ import { Link, useNavigate, useParams } from 'react-router-dom';
 import { alerte, messageErreur } from '../../../../services/alertes';
 import { apiAgent, uploadUrl, type EspaceAgent } from '../../../../services/api';
 import c from '../../../../styles/espace.module.css';
-import type { ParcoursIntervention } from '../../../../types';
+import type { FichierParcours, ParcoursIntervention } from '../../../../types';
+import DocumentConsultation, { type TypeDocument } from '../../../Doctor/Documents/DocumentConsultation';
 import { age, CONSTANTES, dateHeure, initiales } from '../DossierMedical/outils';
 import s from './Parcours.module.css';
 
@@ -48,6 +57,23 @@ const ICONES: Record<string, IconType> = {
 };
 
 const sansDr = (n: string) => n.replace(/^dr\.?\s*/i, '');
+const tailleFichier = (o: number) => (o < 1024 * 1024 ? `${Math.max(1, Math.round(o / 1024))} Ko` : `${(o / 1024 / 1024).toFixed(1)} Mo`);
+const iconeFichier = (type: string) => (type.includes('pdf') ? FaFilePdf : type.startsWith('image/') ? FaFileImage : FaFileAlt);
+const estPrevisualisable = (type: string, nom: string) =>
+  type.includes('pdf') || type.startsWith('image/') || /\.(pdf|png|jpe?g|gif|webp)$/i.test(nom);
+
+/** Page document imprimable (PDF) ouverte depuis le parcours d'une intervention */
+export function DocumentParcours({ espace = 'infirmier' }: { espace?: EspaceAgent } = {}) {
+  const { id, consultationId } = useParams();
+  const base = espace === 'medecin' ? '/medecin' : '/infirmier';
+  return (
+    <DocumentConsultation
+      surtitre="Dossier médical · Parcours de l'intervention"
+      charger={() => apiAgent(espace).patients.documentsParcours(Number(id), Number(consultationId))}
+      lien={(t: TypeDocument) => `${base}/patients/${id}/parcours/${consultationId}/document/${t}`}
+    />
+  );
+}
 
 /**
  * INFIRMIER > PARCOURS D'UNE INTERVENTION (bouton « Voir tout le parcours » du dossier médical)
@@ -63,6 +89,53 @@ export default function Parcours({ espace = 'infirmier' }: { espace?: EspaceAgen
   const [parcours, setParcours] = useState<ParcoursIntervention | null>(null);
   const [erreur, setErreur] = useState(false);
   const [imgErreur, setImgErreur] = useState(false);
+  const [chargementDocId, setChargementDocId] = useState<string | null>(null);
+  const [apercu, setApercu] = useState<{ fichier: FichierParcours; url: string; estPdf: boolean } | null>(null);
+
+  useEffect(() => {
+    return () => {
+      if (apercu?.url) URL.revokeObjectURL(apercu.url);
+    };
+  }, [apercu]);
+
+  useEffect(() => {
+    if (!apercu) return;
+    const surEchap = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') setApercu(null);
+    };
+    window.addEventListener('keydown', surEchap);
+    return () => window.removeEventListener('keydown', surEchap);
+  }, [apercu]);
+
+  const fermerApercu = () => setApercu(null);
+
+  const telechargerFichier = async (f: FichierParcours) => {
+    setChargementDocId(f.id);
+    try {
+      await apiAgent(espace).patients.telechargerFichierParcours(Number(id), Number(consultationId), f.id, f.nom);
+    } catch (e) {
+      alerte.echec(`Téléchargement impossible : ${messageErreur(e)}`);
+    } finally {
+      setChargementDocId(null);
+    }
+  };
+
+  const voirFichier = async (f: FichierParcours) => {
+    if (!estPrevisualisable(f.type, f.nom)) {
+      return void telechargerFichier(f);
+    }
+    setChargementDocId(f.id);
+    try {
+      const blob = await apiAgent(espace).patients.apercuFichierParcours(Number(id), Number(consultationId), f.id);
+      const url = URL.createObjectURL(blob);
+      const estPdf = f.type.includes('pdf') || /\.pdf$/i.test(f.nom);
+      setApercu({ fichier: f, url, estPdf });
+    } catch (e) {
+      alerte.echec(`Impossible d'afficher le fichier : ${messageErreur(e)}`);
+    } finally {
+      setChargementDocId(null);
+    }
+  };
 
   useEffect(() => {
     apiAgent(espace)
@@ -311,6 +384,73 @@ export default function Parcours({ espace = 'infirmier' }: { espace?: EspaceAgen
                 Hospitalisation : {parcours.documents.hospitalisation ? 'Oui' : 'Non'}
               </span>
             </div>
+
+            {/* Documents imprimables (voir & télécharger en PDF) */}
+            {(parcours.ordonnances.length > 0 || parcours.documents.examen || parcours.documents.arret) && (
+              <div className={s.blocDocs}>
+                <span className={s.sousTitre}>Documents médicaux à voir / télécharger (PDF)</span>
+                <div className={s.liensDocs}>
+                  {parcours.ordonnances.length > 0 && (
+                    <Link to={`${base}/patients/${id}/parcours/${consultationId}/document/ordonnance`} className={s.lienDoc}>
+                      <FaPills aria-hidden="true" /> Ordonnance
+                      <small>Voir / PDF</small>
+                    </Link>
+                  )}
+                  {parcours.documents.examen && (
+                    <Link to={`${base}/patients/${id}/parcours/${consultationId}/document/examens`} className={s.lienDoc}>
+                      <FaFlask aria-hidden="true" /> Bulletin d’examens
+                      <small>Voir / PDF</small>
+                    </Link>
+                  )}
+                  {parcours.documents.arret && (
+                    <Link to={`${base}/patients/${id}/parcours/${consultationId}/document/arret`} className={s.lienDoc}>
+                      <FaFileAlt aria-hidden="true" /> Arrêt de travail
+                      <small>Voir / PDF</small>
+                    </Link>
+                  )}
+                </div>
+              </div>
+            )}
+
+            {/* Fichiers & pièces jointes de la consultation (demande et résultat d'expertise) */}
+            {(parcours.fichiers?.length ?? 0) > 0 && (
+              <div className={s.blocDocs}>
+                <span className={s.sousTitre}>
+                  <FaPaperclip aria-hidden="true" /> Fichiers joints ({parcours.fichiers!.length})
+                </span>
+                <ul className={s.listeFichiers}>
+                  {parcours.fichiers!.map((f) => {
+                    const Icone = iconeFichier(f.type);
+                    const enCours = chargementDocId === f.id;
+                    const peutVoir = estPrevisualisable(f.type, f.nom);
+                    return (
+                      <li key={f.id} className={s.fichierItem}>
+                        <span className={s.fichierIcone}>
+                          <Icone aria-hidden="true" />
+                        </span>
+                        <div className={s.fichierMeta}>
+                          <strong>{f.libelle}</strong>
+                          <small>
+                            {f.nom} · {tailleFichier(f.taille)}
+                            {f.nature === 'resultat' ? ' · Résultat d’expertise' : ' · Pièce jointe'}
+                          </small>
+                        </div>
+                        <div className={s.fichierActions}>
+                          {peutVoir && (
+                            <button type="button" className={s.boutonFichier} onClick={() => void voirFichier(f)} disabled={enCours} title="Aperçu du fichier">
+                              <FaEye aria-hidden="true" /> Voir
+                            </button>
+                          )}
+                          <button type="button" className={`${s.boutonFichier} ${s.boutonTelecharger}`} onClick={() => void telechargerFichier(f)} disabled={enCours} title="Télécharger le fichier">
+                            <FaDownload aria-hidden="true" /> {enCours ? '…' : 'Télécharger'}
+                          </button>
+                        </div>
+                      </li>
+                    );
+                  })}
+                </ul>
+              </div>
+            )}
           </section>
 
           {/* 5. Issue */}
@@ -363,6 +503,40 @@ export default function Parcours({ espace = 'infirmier' }: { espace?: EspaceAgen
           </section>
         </div>
       </div>
+
+      {/* Modale d'aperçu d'un fichier joint (PDF ou image) */}
+      {apercu && (
+        <div className={s.modaleFond} role="dialog" aria-modal="true" aria-label={apercu.fichier.libelle} onClick={fermerApercu}>
+          <div className={s.modaleContenu} onClick={(e) => e.stopPropagation()}>
+            <header className={s.modaleEntete}>
+              <div className={s.modaleTitre}>
+                <strong>{apercu.fichier.libelle}</strong>
+                <small>
+                  {apercu.fichier.nom} · {tailleFichier(apercu.fichier.taille)}
+                </small>
+              </div>
+              <div className={s.modaleBoutons}>
+                <a href={apercu.url} target="_blank" rel="noopener noreferrer" className={c.secondaire}>
+                  <FaExternalLinkAlt aria-hidden="true" /> Ouvrir
+                </a>
+                <button type="button" className={c.principal} onClick={() => void telechargerFichier(apercu.fichier)}>
+                  <FaDownload aria-hidden="true" /> Télécharger
+                </button>
+                <button type="button" className={s.modaleFermer} onClick={fermerApercu} aria-label="Fermer l'aperçu">
+                  <FaTimes />
+                </button>
+              </div>
+            </header>
+            <div className={s.modaleCorps}>
+              {apercu.estPdf ? (
+                <iframe src={apercu.url} title={apercu.fichier.libelle} className={s.apercuPdf} />
+              ) : (
+                <img src={apercu.url} alt={apercu.fichier.libelle} className={s.apercuImage} />
+              )}
+            </div>
+          </div>
+        </div>
+      )}
     </div>
   );
 }

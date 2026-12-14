@@ -1,6 +1,7 @@
 import { Injectable, NotFoundException } from '@nestjs/common';
 import { InjectDataSource } from '@nestjs/typeorm';
 import { DataSource } from 'typeorm';
+import { lireDocument } from '../../../common/documents-prives';
 
 type Ligne = Record<string, unknown>;
 const nom = (n: unknown, p: unknown) => `${(n as string) ?? ''} ${(p as string) ?? ''}`.trim() || null;
@@ -228,7 +229,7 @@ export class InfirmierDossierService {
     );
     if (!c) throw new NotFoundException('Intervention introuvable.');
 
-    const [ordonnances, examens, arrets, hospitalisations]: Ligne[][] = await Promise.all([
+    const [ordonnances, examens, arrets, hospitalisations, refLiees]: Ligne[][] = await Promise.all([
       this.db.query(
         `SELECT o.id, o.type, o.reference, o.created_at, pr.dosage, pr.quantity, pr.duration, dr.name AS medicament
            FROM ordonnances o
@@ -245,7 +246,26 @@ export class InfirmierDossierService {
            FROM hospitalisations WHERE consultation_id = ? AND deleted_at IS NULL ORDER BY id`,
         [consultationId],
       ),
+      this.db.query(
+        `SELECT consultation_origine_id, consultation_destination_id
+           FROM fm_references
+          WHERE consultation_origine_id = ? OR consultation_destination_id = ?`,
+        [consultationId, consultationId],
+      ),
     ]);
+
+    const idsDocs = new Set<number>([consultationId]);
+    for (const r of refLiees) {
+      if (r.consultation_origine_id) idsDocs.add(Number(r.consultation_origine_id));
+      if (r.consultation_destination_id) idsDocs.add(Number(r.consultation_destination_id));
+    }
+    const fichiersBruts: Ligne[] = await this.db.query(
+      `SELECT id, consultation_id, nature, libelle, nom_original, type, taille, created_at
+         FROM fm_documents_references
+        WHERE consultation_id IN (?)
+        ORDER BY FIELD(nature, 'demande', 'resultat'), numero, created_at`,
+      [[...idsDocs]],
+    );
 
     const ords = new Map<number, { type: string; reference: string | null; date: unknown; medicaments: { nom: string; posologie: string | null; quantite: string | null; duree: string | null }[] }>();
     for (const o of ordonnances) {
@@ -375,6 +395,16 @@ export class InfirmierDossierService {
       },
       ordonnances: [...ords.values()].map(({ date: _d, ...o }) => o),
       documents: { examen: examens.length > 0, arret: arrets.length > 0, hospitalisation: hospitalisations.length > 0 },
+      fichiers: fichiersBruts.map((f) => ({
+        id: String(f.id),
+        consultationId: Number(f.consultation_id),
+        libelle: String(f.libelle),
+        nom: String(f.nom_original),
+        type: String(f.type),
+        taille: Number(f.taille),
+        nature: f.nature === 'resultat' ? 'resultat' : 'demande',
+        ajouteLe: f.created_at instanceof Date ? f.created_at.toISOString() : String(f.created_at),
+      })),
       issue: {
         libelle: issue ?? 'Standard',
         justification: texte(c.issue_consultation_justification) ?? texte(hosp?.remark),
@@ -394,5 +424,157 @@ export class InfirmierDossierService {
         : null,
       etapes,
     };
+  }
+
+  /**
+   * Documents imprimables (ordonnance, bulletin d'examens, arrêt de travail) d'une consultation du dossier médical.
+   * Accessible pour toute consultation du patient depuis son parcours (tous établissements).
+   */
+  async documentsParcours(userId: number, patientId: number, consultationId: number, role: 'infirmier' | 'doctor' = 'infirmier') {
+    await this.agent(userId, role);
+    const [c] = await this.db.query(
+      `SELECT c.id, c.code_consultation, c.created_at, c.status,
+              COALESCE(NULLIF(c.motif_consultation, ''), a.motif_consultation) AS motif,
+              p.code_patient, p.gender, p.birth_date, p.telephone, pu.name AS patient_nom, pu.prenom AS patient_prenom, sr.name AS residence,
+              p.address AS patient_adresse, sn.name AS patient_lieu_naissance,
+              h.label AS hopital, h.img_url AS hopital_logo, h.watermark_url AS hopital_filigrane, h.contact AS hopital_contact, h.localite,
+              sh_loc.name AS hopital_localite, h.district_sanitaire,
+              h.reference AS hopital_reference, h.nom_direction_generale,
+              COALESCE(du.name, iu.name) AS medecin_nom, COALESCE(du.prenom, iu.prenom) AS medecin_prenom,
+              COALESCE(dc.matricule, inf.matricule) AS matricule, COALESCE(dc.contact, inf.contact) AS medecin_contact, s.libelle AS medecin_service,
+              rc.diagnostic_retenu
+         FROM consultations c
+         JOIN patients p ON p.id = c.patient_id
+         JOIN users pu ON pu.id = p.user_id
+         LEFT JOIN sub_prefectures sr ON sr.id = p.residence_actuelle_id
+         LEFT JOIN sub_prefectures sn ON sn.id = p.lieu_de_naissance_id
+         LEFT JOIN admissions a ON a.id = c.admission_id
+         LEFT JOIN doctors dc ON dc.id = c.doctor_id
+         LEFT JOIN users du ON du.id = dc.user_id
+         LEFT JOIN infirmiers inf ON inf.id = c.infirmier_id AND c.doctor_id IS NULL
+         LEFT JOIN users iu ON iu.id = inf.user_id
+         LEFT JOIN service_hospitals sh ON sh.id = COALESCE(dc.service_hospital_id, inf.service_hospital_id)
+         LEFT JOIN services s ON s.id = sh.service_id
+         LEFT JOIN hospitals h ON h.id = COALESCE(dc.hospital_id, c.hospital_id)
+         LEFT JOIN sub_prefectures sh_loc ON sh_loc.id = h.localite
+         LEFT JOIN registres r ON r.id = (SELECT MAX(id) FROM registres WHERE consultation_id = c.id)
+         LEFT JOIN registre_consultation_curatives rc ON rc.id = (SELECT MAX(id) FROM registre_consultation_curatives WHERE registre_id = r.id)
+        WHERE c.id = ? AND c.patient_id = ? AND c.deleted_at IS NULL
+        LIMIT 1`,
+      [consultationId, patientId],
+    );
+    if (!c) throw new NotFoundException('Consultation introuvable.');
+
+    const [ordonnances, examens, [arret]] = await Promise.all([
+      this.db.query(
+        `SELECT o.id, o.reference, o.date, o.created_at AS o_created_at, pr.quantity, pr.dosage, pr.duration, pr.route_administration, pr.health_dietetic_advice, dr.name, dr.unite
+           FROM ordonnances o
+           LEFT JOIN prescriptions pr ON pr.ordonnance_id = o.id
+           LEFT JOIN drugs dr ON dr.id = pr.drug_id
+          WHERE o.consultation_id = ? AND o.deleted_at IS NULL
+          ORDER BY o.id DESC, pr.id`,
+        [consultationId],
+      ),
+      this.db.query(
+        `SELECT b.code_bulletin, b.created_at, e.nature_examen
+           FROM bulletin_examens b LEFT JOIN examens e ON e.bulletin_examen_id = b.id
+          WHERE b.consultation_id = ? ORDER BY b.id DESC, e.id`,
+        [consultationId],
+      ),
+      this.db.query('SELECT code, date_debut, date_fin, nb_jour, created_at FROM arret_travails WHERE consultation_id = ? ORDER BY id DESC LIMIT 1', [consultationId]),
+    ]);
+    const dateSql = (x: unknown) => (x instanceof Date ? x.toISOString().slice(0, 10) : texte(x)?.slice(0, 10) ?? null);
+    const ord = ordonnances.filter((o: Ligne) => Number(o.id) === Number(ordonnances[0]?.id));
+    const bulletin = examens.filter((e: Ligne) => e.code_bulletin === examens[0]?.code_bulletin);
+
+    return {
+      hopital: {
+        nom: texte(c.hopital) ?? 'Hôpital',
+        logo: texte(c.hopital_logo),
+        contact: texte(c.hopital_contact),
+        localite: texte(c.localite),
+        district: texte(c.district_sanitaire),
+        reference: texte(c.hopital_reference),
+        direction: texte(c.nom_direction_generale),
+        localiteNom: texte(c.hopital_localite),
+        filigrane: texte(c.hopital_filigrane),
+      },
+      medecin: {
+        nomSeul: texte(c.medecin_nom),
+        prenom: texte(c.medecin_prenom),
+        nom: nom(c.medecin_nom, c.medecin_prenom),
+        service: texte(c.medecin_service),
+        matricule: texte(c.matricule),
+        contact: texte(c.medecin_contact),
+      },
+      patient: {
+        nom: nom(c.patient_nom, c.patient_prenom) ?? '—',
+        code: texte(c.code_patient) ?? '—',
+        genre: texte(c.gender),
+        dateNaissance: texte(c.birth_date),
+        telephone: texte(c.telephone),
+        residence: texte(c.residence),
+        nomSeul: texte(c.patient_nom),
+        prenom: texte(c.patient_prenom),
+        naissanceBrute: texte(c.birth_date),
+        lieuNaissance: texte(c.patient_lieu_naissance),
+        adresse: texte(c.patient_adresse),
+      },
+      consultation: {
+        code: texte(c.code_consultation) ?? `CONS-${c.id}`,
+        date: c.created_at,
+        motif: texte(c.motif),
+        diagnostic: texte(c.diagnostic_retenu),
+        terminee: Number(c.status) === 1,
+      },
+      ordonnance: ord.length
+        ? {
+            reference: texte(ord[0].reference),
+            date: dateSql(ord[0].date),
+            creeLe: ord[0].o_created_at,
+            medicaments: ord
+              .filter((o: Ligne) => o.name)
+              .map((o: Ligne) => ({
+                nom: String(o.name),
+                unite: texte(o.unite),
+                quantite: o.quantity !== null ? Number(o.quantity) : 1,
+                posologie: texte(o.dosage),
+                duree: texte(o.duration),
+                voie: texte(o.route_administration),
+                conseil: texte(o.health_dietetic_advice),
+              })),
+          }
+        : null,
+      examens: bulletin.length
+        ? { code: texte(bulletin[0].code_bulletin), date: bulletin[0].created_at, liste: bulletin.map((e: Ligne) => texte(e.nature_examen)).filter(Boolean) }
+        : null,
+      arret: arret
+        ? { code: texte(arret.code), debut: dateSql(arret.date_debut), fin: dateSql(arret.date_fin), nbJour: Number(arret.nb_jour), date: arret.created_at }
+        : null,
+    };
+  }
+
+  /** Lit un fichier joint d'une consultation (demande ou résultat d'expertise) depuis le parcours */
+  async lireFichierParcours(userId: number, patientId: number, consultationId: number, docId: string, role: 'infirmier' | 'doctor' = 'infirmier') {
+    await this.agent(userId, role);
+    const [c] = await this.db.query('SELECT id FROM consultations WHERE id = ? AND patient_id = ? AND deleted_at IS NULL LIMIT 1', [consultationId, patientId]);
+    if (!c) throw new NotFoundException('Intervention introuvable.');
+
+    const refLiees: Ligne[] = await this.db.query(
+      'SELECT consultation_origine_id, consultation_destination_id FROM fm_references WHERE consultation_origine_id = ? OR consultation_destination_id = ?',
+      [consultationId, consultationId],
+    );
+    const idsDocs = new Set<number>([consultationId]);
+    for (const r of refLiees) {
+      if (r.consultation_origine_id) idsDocs.add(Number(r.consultation_origine_id));
+      if (r.consultation_destination_id) idsDocs.add(Number(r.consultation_destination_id));
+    }
+
+    const [meta] = await this.db.query('SELECT consultation_id FROM fm_documents_references WHERE id = ? AND consultation_id IN (?) LIMIT 1', [docId, [...idsDocs]]);
+    if (!meta) throw new NotFoundException('Fichier introuvable.');
+
+    const lu = await lireDocument(this.db, Number(meta.consultation_id), docId);
+    if (!lu) throw new NotFoundException('Fichier introuvable sur le serveur.');
+    return lu;
   }
 }

@@ -1,5 +1,5 @@
-import { Body, Controller, Get, Param, ParseIntPipe, Post, Put, Query, Req, UseGuards } from '@nestjs/common';
-import type { Request } from 'express';
+import { Body, Controller, Get, Param, ParseIntPipe, Post, Put, Query, Req, Res, UseGuards } from '@nestjs/common';
+import type { Request, Response } from 'express';
 import type { JwtPayload } from '../../auth/auth.service';
 import { JwtAuthGuard } from '../../auth/jwt-auth.guard';
 import { Roles } from '../../auth/roles.decorator';
@@ -28,6 +28,32 @@ export class InfirmierPatientsController {
     @Param('consultationId', ParseIntPipe) consultationId: number,
   ) {
     return this.dossiers.parcours(req.user.sub, id, consultationId);
+  }
+
+  /** GET /api/infirmier/patients/:id/parcours/:consultationId/documents → ordonnance / examens / arrêt imprimables */
+  @Get(':id/parcours/:consultationId/documents')
+  documentsParcours(
+    @Req() req: Request & { user: JwtPayload },
+    @Param('id', ParseIntPipe) id: number,
+    @Param('consultationId', ParseIntPipe) consultationId: number,
+  ) {
+    return this.dossiers.documentsParcours(req.user.sub, id, consultationId);
+  }
+
+  /** GET /api/infirmier/patients/:id/parcours/:consultationId/fichiers/:docId → voir / télécharger un fichier joint */
+  @Get(':id/parcours/:consultationId/fichiers/:docId')
+  async fichierParcours(
+    @Req() req: Request & { user: JwtPayload },
+    @Res() res: Response,
+    @Param('id', ParseIntPipe) id: number,
+    @Param('consultationId', ParseIntPipe) consultationId: number,
+    @Param('docId') docId: string,
+    @Query('apercu') apercu?: string,
+  ) {
+    const { doc, contenu } = await this.dossiers.lireFichierParcours(req.user.sub, id, consultationId, docId);
+    res.setHeader('Content-Type', doc.type || 'application/octet-stream');
+    res.setHeader('Content-Disposition', `${apercu === '1' ? 'inline' : 'attachment'}; filename="${encodeURIComponent(doc.nom)}"`);
+    res.send(contenu);
   }
 
   /** GET /api/infirmier/patients/:id/dossier → dossier médical complet (page dédiée) */
