@@ -38,6 +38,7 @@ export default function InscriptionUrgence({ espace = 'infirmier' }: { espace?: 
   const [age, setAge] = useState('');
   const [uniteAge, setUniteAge] = useState<UniteAge>('ans');
   const [telephone, setTelephone] = useState('');
+  const [telephonePartage, setTelephonePartage] = useState(false);
   const [numCmu, setNumCmu] = useState('');
 
   useEffect(() => {
@@ -115,6 +116,7 @@ export default function InscriptionUrgence({ espace = 'infirmier' }: { espace?: 
         pays: PAYS,
         situationMatrimoniale: SITUATION_PAR_DEFAUT,
         telephone,
+        telephonePartage: telephonePartage || undefined,
         typePiece: PIECE_PAR_DEFAUT,
         numCmu: numCmu.trim() || undefined,
       });
@@ -238,9 +240,15 @@ export default function InscriptionUrgence({ espace = 'infirmier' }: { espace?: 
                 </div>
               </div>
               <div className={`${s.champ} ${ko('telephone') ? s.invalide : ''}`}>
-                <label htmlFor="u-tel">
-                  Téléphone <span className={s.requis}>*</span>
-                </label>
+                <div className={s.labelAvecCase}>
+                  <label htmlFor="u-tel">
+                    Téléphone <span className={s.requis}>*</span>
+                  </label>
+                  <label className={s.caseInline} title="Cocher si l'enfant utilise le numéro d'un parent déjà enregistré">
+                    <input type="checkbox" checked={telephonePartage} onChange={(e) => setTelephonePartage(e.target.checked)} />
+                    <span>N° parent / existant</span>
+                  </label>
+                </div>
                 <input id="u-tel" inputMode="numeric" placeholder="0700000000" value={telephone} onChange={(e) => setTelephone(tel(e.target.value))} />
               </div>
               <div className={s.champ}>

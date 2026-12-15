@@ -143,6 +143,32 @@
   color: #e72e4f;
 }
 
+.labelAvecCase {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+
+.caseInline {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  font-size: 0.74rem !important;
+  font-weight: 500 !important;
+  color: var(--dash-blue) !important;
+  cursor: pointer;
+  user-select: none;
+}
+
+.caseInline input {
+  width: 14px;
+  height: 14px;
+  accent-color: var(--dash-blue);
+  cursor: pointer;
+}
+
 .facultatif {
   font-weight: 400;
   color: var(--dash-muted);

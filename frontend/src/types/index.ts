@@ -1280,6 +1280,8 @@ export interface PlanningRdvItem {
     code: string;
     nom: string;
     telephone: string;
+  /** Numéro partagé (ex. parent d'un enfant) : autorise un numéro déjà existant */
+  telephonePartage?: boolean;
   };
   medecin: string;
   statut: string;
@@ -1403,6 +1405,8 @@ export interface InscriptionPatientSaisie {
   pays: string;
   situationMatrimoniale: string;
   telephone: string;
+  /** Numéro partagé (ex. parent d'un enfant) : autorise un numéro déjà existant */
+  telephonePartage?: boolean;
   contact2?: string;
   email?: string;
   typePiece: string;

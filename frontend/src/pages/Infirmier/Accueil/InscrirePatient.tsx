@@ -118,6 +118,7 @@ export default function InscrirePatient({ espace = 'infirmier' }: { espace?: Esp
   };
   // Étape 2
   const [telephone, setTelephone] = useState('');
+  const [telephonePartage, setTelephonePartage] = useState(false);
   const [contact2, setContact2] = useState('');
   const [email, setEmail] = useState('');
   const [residence, setResidence] = useState<number | null>(null);
@@ -213,6 +214,7 @@ export default function InscrirePatient({ espace = 'infirmier' }: { espace?: Esp
         pays: pays.trim(),
         situationMatrimoniale: situation,
         telephone,
+        telephonePartage: telephonePartage || undefined,
         contact2: contact2 || undefined,
         email: email.trim() || undefined,
         typePiece,
@@ -415,9 +417,15 @@ export default function InscrirePatient({ espace = 'infirmier' }: { espace?: Esp
               {etape === 2 && (
                 <div className={s.grille}>
                   <div className={`${s.champ} ${ko('telephone') ? s.invalide : ''}`}>
-                    <label htmlFor="tel">
-                      Téléphone <span className={s.requis}>*</span>
-                    </label>
+                    <div className={s.labelAvecCase}>
+                      <label htmlFor="tel">
+                        Téléphone <span className={s.requis}>*</span>
+                      </label>
+                      <label className={s.caseInline} title="Cocher si l'enfant utilise le numéro d'un parent déjà enregistré">
+                        <input type="checkbox" checked={telephonePartage} onChange={(e) => setTelephonePartage(e.target.checked)} />
+                        <span>N° parent / existant</span>
+                      </label>
+                    </div>
                     <input id="tel" inputMode="numeric" placeholder="0700000000" value={telephone} onChange={(e) => setTelephone(tel(e.target.value))} autoFocus />
                   </div>
                   <div className={`${s.champ} ${ko('contact2') ? s.invalide : ''}`}>
