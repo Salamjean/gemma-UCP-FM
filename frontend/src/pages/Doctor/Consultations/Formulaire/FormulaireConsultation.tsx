@@ -66,7 +66,7 @@ type CleTexte = Exclude<keyof Valeurs, 'medicaments' | 'examens' | 'arret'>;
 const ETAPES: { titre: string; detail: string; icone: IconType }[] = [
   { titre: 'Anamnèse', detail: 'Motif & antécédents', icone: FaClipboardList },
   { titre: 'Examen clinique', detail: 'Constantes & diagnostic', icone: FaStethoscope },
-  { titre: 'Prescriptions', detail: 'Ordonnance, examens, arrêt', icone: FaPills },
+  { titre: 'Prescriptions', detail: 'Examens, arrêt, ordonnance', icone: FaPills },
   { titre: 'Issue', detail: 'Sortie du patient', icone: FaDoorOpen },
 ];
 
@@ -89,11 +89,11 @@ const ISSUES: { id: string; titre: string; detail: string; icone: IconType; ton:
   { id: 'urgence', titre: 'Appel d’urgence', detail: 'Les médecins de garde sont appelés', icone: FaPhoneVolume, ton: 'rouge' },
 ];
 
-type DocPrescrit = 'ordonnance' | 'examens' | 'arret';
+type DocPrescrit = 'examens' | 'arret' | 'ordonnance';
 const DOCUMENTS: { id: DocPrescrit; titre: string; detail: string; icone: IconType }[] = [
-  { id: 'ordonnance', titre: 'Ordonnance', detail: 'Médicaments à prescrire', icone: FaPills },
   { id: 'examens', titre: 'Bulletin d’examens', detail: 'Analyses, imagerie', icone: FaFlask },
   { id: 'arret', titre: 'Arrêt de travail', detail: 'Repos médical', icone: FaNotesMedical },
+  { id: 'ordonnance', titre: 'Ordonnance', detail: 'Médicaments à prescrire', icone: FaPills },
 ];
 
 const OPERATIONS = [
@@ -117,6 +117,7 @@ const OPERATIONS = [
 ];
 
 const EXAMENS_COURANTS = ['NFS', 'Glycémie', 'Goutte épaisse', 'TDR paludisme', 'Créatinine', 'Urée', 'Transaminases', 'CRP', 'ECBU', 'Radiographie thoracique', 'Échographie abdominale', 'Sérologie VIH'];
+const VOIES_ADMINISTRATION = ['Orale', 'Injectable (IV)', 'Injectable (IM)', 'Cutanée', 'Rectale', 'Inhalée', 'Oculaire'];
 
 const VALEURS_VIDES: Valeurs = {
   motif: '',
@@ -215,6 +216,8 @@ export default function FormulaireConsultation() {
   const [etape, setEtape] = useState(0);
   const [envoi, setEnvoi] = useState(false);
   const [confirmation, setConfirmation] = useState(false);
+  // Fiche terminée (mode « Voir ») : modification ultérieure de l'issue pour transférer le dossier (télé-expertise, référence, téléconsultation)
+  const [editionIssue, setEditionIssue] = useState(false);
   // Infirmier·ère : « Envoyer au médecin » → fenêtre de choix du médecin (service + créneau)
   const [choixMedecin, setChoixMedecin] = useState(false);
   // Ouverte par « Consulter » (consultation toute neuve) : quitter sans issue propose de l'annuler
@@ -259,6 +262,7 @@ export default function FormulaireConsultation() {
   const [recherche, setRecherche] = useState('');
   const [resultats, setResultats] = useState<{ id: number; nom: string; unite: string | null }[]>([]);
   const [chercheEnCours, setChercheEnCours] = useState(false);
+  const [voieAutre, setVoieAutre] = useState<Record<string, boolean>>({});
   const [examenSaisi, setExamenSaisi] = useState('');
   // Étape 3 : pour chaque document, Oui / Non avant de le remplir (null = pas encore répondu)
   const [prescrire, setPrescrire] = useState<Record<DocPrescrit, boolean | null>>({ ordonnance: null, examens: null, arret: null });
@@ -749,16 +753,19 @@ export default function FormulaireConsultation() {
         return;
       }
       const reference = v.modeSortie === 'refere-interne' || v.modeSortie === 'refere-externe';
-      if (reference && pieces.length) {
+      const avecDocuments = v.modeSortie === 'sortie' || reference;
+      let piecesEnvoyees = false;
+      if (avecDocuments && pieces.length) {
         try {
           const r = await envoyerPieces(api, fiche.consultation.id, pieces);
           alerte.succes(`Consultation enregistrée. ${r.message}`);
           setPieces([]);
+          piecesEnvoyees = true;
         } catch (err) {
           alerte.echec(`La consultation est enregistrée, mais les documents n’ont pas pu être joints : ${messageErreur(err)}. Vous pouvez les ajouter depuis la fiche.`);
         }
       }
-      if (reference || v.medicaments.length || v.examens.length || v.arret) {
+      if (reference || piecesEnvoyees || v.medicaments.length || v.examens.length || v.arret) {
         // Des documents ont été prescrits : la fiche se recharge en lecture avec les boutons de téléchargement
         setEtape(0);
         setRechargement((x) => x + 1);
@@ -780,15 +787,122 @@ export default function FormulaireConsultation() {
   const gardeSortie = useGardeSortie(gardeActive);
   const garde = { ...gardeSortie, actif: gardeActive };
 
+  const ouvrirEditionIssue = () => {
+    setEditionIssue(true);
+    setV((x) => ({ ...x, modeSortie: 'teleexpertise', justification: '' }));
+    setPieces([]);
+    setServiceInterne(null);
+    setMedecinReference(null);
+    setServiceExterne(null);
+    setHopitalExterne(null);
+    setMedecinExterne(null);
+    setExpertiseHorsDistrict(false);
+    setMomentReference(momentReferenceVide());
+    setTele(telemedecineVide());
+    setReferenceSaisie(referenceVide());
+    setEtape(E_ISSUE);
+    haut.current?.scrollIntoView({ behavior: 'smooth', block: 'start' });
+  };
+
+  const annulerEditionIssue = () => {
+    setEditionIssue(false);
+    setPieces([]);
+    if (fiche) {
+      setV((x) => ({
+        ...x,
+        modeSortie: fiche.valeurs.modeSortie === 'reference' ? 'envoi-medecin' : (fiche.valeurs.modeSortie ?? 'sortie'),
+        justification: fiche.valeurs.justification ?? null,
+      }));
+    }
+  };
+
+  const validerModificationIssue = async () => {
+    if (!fiche) return;
+    if (v.modeSortie === 'envoi-medecin') {
+      const manque = referenceManque(referenceSaisie);
+      if (manque) return void alerte.attention(manque);
+    } else if (v.modeSortie === 'teleconsultation') {
+      const manque = telemedecineManque(tele);
+      if (manque) return void alerte.attention(manque);
+    } else if (v.modeSortie === 'teleexpertise') {
+      return void alerte.attention('Télé-expertise : précisez si elle est en interne ou en externe.');
+    } else if (v.modeSortie === 'refere-interne') {
+      if (!serviceInterne) return void alerte.attention('Télé-expertise en interne : choisissez le service auquel vous l’adressez.');
+      if (momentReference.urgente === null) return void alerte.attention('Télé-expertise : choisissez le type de demande (urgente ou programmée).');
+      if (!momentReferenceValide(momentReference)) return void alerte.attention('Télé-expertise programmée : choisissez une date et une heure à venir, dans les 48 heures.');
+    } else if (v.modeSortie === 'refere-externe') {
+      if (!serviceExterne) return void alerte.attention('Télé-expertise en externe : choisissez le service auquel vous l’adressez.');
+      if (momentReference.urgente === null) return void alerte.attention('Télé-expertise : choisissez le type de demande (urgente ou programmée).');
+      if (!momentReferenceValide(momentReference)) return void alerte.attention('Télé-expertise programmée : choisissez une date et une heure à venir, dans les 48 heures.');
+    } else {
+      return void alerte.attention('Choisissez Référence, Télé-expertise ou Téléconsultation.');
+    }
+
+    if (!v.justification?.trim()) {
+      return void alerte.attention('Veuillez justifier le transfert du dossier.');
+    }
+
+    const payload: Record<string, unknown> = {
+      modeSortie: v.modeSortie,
+      justification: v.justification.trim(),
+    };
+    if (v.modeSortie === 'refere-interne' && serviceInterne) {
+      payload.referenceServiceHospitalId = serviceInterne;
+      if (medecinReference) payload.medecinReferenceId = medecinReference;
+      Object.assign(payload, momentPayload(momentReference));
+    }
+    if (v.modeSortie === 'refere-externe' && serviceExterne) {
+      payload.referenceServiceId = serviceExterne;
+      if (hopitalExterne) payload.referenceHopitalId = hopitalExterne;
+      if (hopitalExterne && medecinExterne) payload.medecinReferenceId = medecinExterne;
+      payload.externeHorsDistrict = expertiseHorsDistrict;
+      Object.assign(payload, momentPayload(momentReference));
+    }
+    if (v.modeSortie === 'teleconsultation') Object.assign(payload, telemedecinePayload(tele));
+    if (v.modeSortie === 'envoi-medecin') Object.assign(payload, referencePayload(referenceSaisie));
+
+    setEnvoi(true);
+    try {
+      const res = await api.modifierIssue(fiche.consultation.id, payload);
+      const estRef = v.modeSortie === 'refere-interne' || v.modeSortie === 'refere-externe';
+      if (estRef && pieces.length) {
+        try {
+          await envoyerPieces(api, fiche.consultation.id, pieces);
+          setPieces([]);
+        } catch (err) {
+          alerte.echec(`Transfert enregistré, mais les documents n’ont pas pu être joints : ${messageErreur(err)}`);
+        }
+      }
+      alerte.succes(res.message);
+      setEditionIssue(false);
+      if (res.referencePatient) {
+        navigate(`${infirmier ? '/infirmier' : '/medecin'}/consultations/reference/${res.referencePatient.id}?imprimer=1`);
+        return;
+      }
+      setRechargement((x) => x + 1);
+    } catch (e) {
+      alerte.echec(`Transfert impossible : ${messageErreur(e)}`);
+    } finally {
+      setEnvoi(false);
+    }
+  };
+
   const entete = (
     <header className={c.entete}>
       <div>
         <p className={c.surtitre}>Consultations · {lecture ? 'Fiche' : 'Consultation en cours'}</p>
         <h1 className={c.titre}>{prenatal ? 'Consultation prénatale (CPN)' : postnatal ? 'Consultation postnatale' : accouchement ? 'Accouchement' : 'Consultation curative'}</h1>
       </div>
-      <button type="button" className={c.secondaire} onClick={() => (garde.actif ? garde.demanderSortie() : navigate(-1))}>
-        <FaArrowLeft aria-hidden="true" /> Retour
-      </button>
+      <div className={c.boutons}>
+        {lecture && fiche?.peutModifierIssue && !editionIssue && (
+          <button type="button" className={c.principal} onClick={ouvrirEditionIssue}>
+            <FaShareSquare aria-hidden="true" /> Transférer le dossier
+          </button>
+        )}
+        <button type="button" className={c.secondaire} onClick={() => (garde.actif ? garde.demanderSortie() : navigate(-1))}>
+          <FaArrowLeft aria-hidden="true" /> Retour
+        </button>
+      </div>
     </header>
   );
 
@@ -854,7 +968,7 @@ export default function FormulaireConsultation() {
             ))}
           </nav>
 
-          <fieldset className={s.verrou} disabled={lecture}>
+          <fieldset className={s.verrou} disabled={lecture && !(etape === E_ISSUE && editionIssue)}>
             <AnimatePresence mode="wait" initial={false}>
               <motion.section key={etape} className={c.bloc} initial={{ opacity: 0, x: 16 }} animate={{ opacity: 1, x: 0 }} exit={{ opacity: 0, x: -16 }} transition={{ duration: 0.2 }}>
                 {/* ================= 1. ANAMNÈSE ================= */}
@@ -1110,100 +1224,6 @@ export default function FormulaireConsultation() {
 
                     {DOCUMENTS.every((d) => prescrire[d.id] === false) && <p className={s.note}>Aucun document prescrit pour cette consultation.</p>}
 
-                    {/* Ordonnance */}
-                    {prescrire.ordonnance && (
-                      <div>
-                        <h3 className={s.sousTitre}>
-                          <FaPills aria-hidden="true" /> Ordonnance
-                        </h3>
-                        {!lecture && (
-                          <div className={s.rechercheMedicament}>
-                            <label className={s.recherche}>
-                              <FaSearch aria-hidden="true" />
-                              <input value={recherche} onChange={(e) => setRecherche(e.target.value)} placeholder="Rechercher un médicament (2 lettres minimum)…" aria-label="Rechercher un médicament" />
-                              {chercheEnCours && <small>…</small>}
-                            </label>
-                            {recherche.trim().length >= 2 && !chercheEnCours && (
-                              <ul className={s.resultats}>
-                                {resultats.map((r) => (
-                                  <li key={r.id}>
-                                    <button type="button" onClick={() => ajouterMedicament(r)}>
-                                      <span>{r.nom}</span>
-                                      {r.unite && <small>{r.unite}</small>}
-                                      <FaPlus aria-hidden="true" />
-                                    </button>
-                                  </li>
-                                ))}
-                                {/* Médicament absent de la liste : on l'ajoute tel que saisi */}
-                                {!resultats.some((r) => r.nom.trim().toLowerCase() === recherche.trim().toLowerCase()) && (
-                                  <li>
-                                    <button type="button" className={s.saisieLibre} onClick={() => ajouterMedicament({ id: null, nom: recherche.trim(), unite: null })}>
-                                      <FaPlus aria-hidden="true" />
-                                      <span>
-                                        Ajouter « <strong>{recherche.trim()}</strong> »
-                                      </span>
-                                      <small>{resultats.length ? 'absent de la liste' : 'aucun résultat dans la liste'}</small>
-                                    </button>
-                                  </li>
-                                )}
-                              </ul>
-                            )}
-                          </div>
-                        )}
-                        {v.medicaments.length === 0 ? (
-                          <p className={s.note}>Aucun médicament prescrit.</p>
-                        ) : (
-                          <ul className={s.medicaments}>
-                            {v.medicaments.map((m, i) => (
-                              <li key={`${m.drugId ?? 'saisi'}-${m.nom}`}>
-                                <div className={s.medicamentNom}>
-                                  <strong>{m.nom}</strong>
-                                  {!lecture && (
-                                    <button type="button" className={s.retirer} onClick={() => setV((x) => ({ ...x, medicaments: x.medicaments.filter((_, j) => j !== i) }))} aria-label={`Retirer ${m.nom}`}>
-                                      <FaTimes />
-                                    </button>
-                                  )}
-                                </div>
-                                <div className={s.medicamentChamps}>
-                                  <label>
-                                    <small>Posologie</small>
-                                    <input value={m.posologie ?? ''} onChange={(e) => majMedicament(i, { posologie: e.target.value || null })} placeholder="1 cp × 3 / jour" />
-                                  </label>
-                                  <label>
-                                    <small>Quantité</small>
-                                    <input
-                                      type="text"
-                                      inputMode="numeric"
-                                      value={m.quantite ?? ''}
-                                      placeholder="Ex. 2"
-                                      onChange={(e) => {
-                                        const brut = e.target.value.replace(/\D/g, '');
-                                        const n = brut ? parseInt(brut, 10) : null;
-                                        majMedicament(i, { quantite: n && n > 0 ? n : null });
-                                      }}
-                                    />
-                                  </label>
-                                  <label>
-                                    <small>Durée</small>
-                                    <input value={m.duree ?? ''} onChange={(e) => majMedicament(i, { duree: e.target.value || null })} placeholder="5 jours" />
-                                  </label>
-                                  <label>
-                                    <small>Voie</small>
-                                    <select value={m.voie ?? ''} onChange={(e) => majMedicament(i, { voie: e.target.value || null })}>
-                                      <option value="">—</option>
-                                      {['Orale', 'Injectable (IV)', 'Injectable (IM)', 'Cutanée', 'Rectale', 'Inhalée', 'Oculaire'].map((o) => (
-                                        <option key={o}>{o}</option>
-                                      ))}
-                                    </select>
-                                  </label>
-                                </div>
-                              </li>
-                            ))}
-                          </ul>
-                        )}
-                      </div>
-                    )}
-
                     {/* Examens */}
                     {prescrire.examens && (
                       <div>
@@ -1293,6 +1313,138 @@ export default function FormulaireConsultation() {
                         )}
                       </div>
                     )}
+
+                    {/* Ordonnance */}
+                    {prescrire.ordonnance && (
+                      <div>
+                        <h3 className={s.sousTitre}>
+                          <FaPills aria-hidden="true" /> Ordonnance
+                        </h3>
+                        {!lecture && (
+                          <div className={s.rechercheMedicament}>
+                            <label className={s.recherche}>
+                              <FaSearch aria-hidden="true" />
+                              <input value={recherche} onChange={(e) => setRecherche(e.target.value)} placeholder="Rechercher un médicament (2 lettres minimum)…" aria-label="Rechercher un médicament" />
+                              {chercheEnCours && <small>…</small>}
+                            </label>
+                            {recherche.trim().length >= 2 && !chercheEnCours && (
+                              <ul className={s.resultats}>
+                                {resultats.map((r) => (
+                                  <li key={r.id}>
+                                    <button type="button" onClick={() => ajouterMedicament(r)}>
+                                      <span>{r.nom}</span>
+                                      {r.unite && <small>{r.unite}</small>}
+                                      <FaPlus aria-hidden="true" />
+                                    </button>
+                                  </li>
+                                ))}
+                                {/* Médicament absent de la liste : on l'ajoute tel que saisi */}
+                                {!resultats.some((r) => r.nom.trim().toLowerCase() === recherche.trim().toLowerCase()) && (
+                                  <li>
+                                    <button type="button" className={s.saisieLibre} onClick={() => ajouterMedicament({ id: null, nom: recherche.trim(), unite: null })}>
+                                      <FaPlus aria-hidden="true" />
+                                      <span>
+                                        Ajouter « <strong>{recherche.trim()}</strong> »
+                                      </span>
+                                      <small>{resultats.length ? 'absent de la liste' : 'aucun résultat dans la liste'}</small>
+                                    </button>
+                                  </li>
+                                )}
+                              </ul>
+                            )}
+                          </div>
+                        )}
+                        {v.medicaments.length === 0 ? (
+                          <p className={s.note}>Aucun médicament prescrit.</p>
+                        ) : (
+                          <ul className={s.medicaments}>
+                            {v.medicaments.map((m, i) => {
+                              const cleMed = `${m.drugId ?? 'saisi'}-${m.nom}`;
+                              const estAutre = !!voieAutre[cleMed] || (!!m.voie && !VOIES_ADMINISTRATION.includes(m.voie));
+                              return (
+                              <li key={cleMed}>
+                                <div className={s.medicamentNom}>
+                                  <strong>{m.nom}</strong>
+                                  {!lecture && (
+                                    <button
+                                      type="button"
+                                      className={s.retirer}
+                                      onClick={() => {
+                                        setV((x) => ({ ...x, medicaments: x.medicaments.filter((_, j) => j !== i) }));
+                                        setVoieAutre((x) => {
+                                          const n = { ...x };
+                                          delete n[cleMed];
+                                          return n;
+                                        });
+                                      }}
+                                      aria-label={`Retirer ${m.nom}`}
+                                    >
+                                      <FaTimes />
+                                    </button>
+                                  )}
+                                </div>
+                                <div className={s.medicamentChamps}>
+                                  <label>
+                                    <small>Posologie</small>
+                                    <input value={m.posologie ?? ''} onChange={(e) => majMedicament(i, { posologie: e.target.value || null })} placeholder="1 cp × 3 / jour" />
+                                  </label>
+                                  <label>
+                                    <small>Quantité</small>
+                                    <input
+                                      type="text"
+                                      inputMode="numeric"
+                                      value={m.quantite ?? ''}
+                                      placeholder="Ex. 2"
+                                      onChange={(e) => {
+                                        const brut = e.target.value.replace(/\D/g, '');
+                                        const n = brut ? parseInt(brut, 10) : null;
+                                        majMedicament(i, { quantite: n && n > 0 ? n : null });
+                                      }}
+                                    />
+                                  </label>
+                                  <label>
+                                    <small>Durée</small>
+                                    <input value={m.duree ?? ''} onChange={(e) => majMedicament(i, { duree: e.target.value || null })} placeholder="5 jours" />
+                                  </label>
+                                  <label>
+                                    <small>Voie</small>
+                                    <select
+                                      value={estAutre ? 'Autre' : (m.voie ?? '')}
+                                      onChange={(e) => {
+                                        if (e.target.value === 'Autre') {
+                                          setVoieAutre((x) => ({ ...x, [cleMed]: true }));
+                                          majMedicament(i, { voie: null });
+                                        } else {
+                                          setVoieAutre((x) => ({ ...x, [cleMed]: false }));
+                                          majMedicament(i, { voie: e.target.value || null });
+                                        }
+                                      }}
+                                    >
+                                      <option value="">—</option>
+                                      {VOIES_ADMINISTRATION.map((o) => (
+                                        <option key={o}>{o}</option>
+                                      ))}
+                                      <option value="Autre">Autre</option>
+                                    </select>
+                                    {estAutre && (
+                                      <input
+                                        value={m.voie ?? ''}
+                                        onChange={(e) => majMedicament(i, { voie: e.target.value || null })}
+                                        placeholder="Précisez la voie…"
+                                        aria-label="Précisez la voie d'administration"
+                                        maxLength={191}
+                                        autoFocus={!lecture}
+                                      />
+                                    )}
+                                  </label>
+                                </div>
+                              </li>
+                              );
+                            })}
+                          </ul>
+                        )}
+                      </div>
+                    )}
                   </div>
                 )}
 
@@ -1356,16 +1508,22 @@ export default function FormulaireConsultation() {
                     <div className={s.titreEtape}>
                       <FaDoorOpen aria-hidden="true" />
                       <div>
-                        <h2>Issue de la consultation</h2>
-                        <p>Que devient le patient à la fin de la consultation ?</p>
+                        <h2>{editionIssue ? 'Modifier l’issue · Transférer le dossier' : 'Issue de la consultation'}</h2>
+                        <p>
+                          {editionIssue
+                            ? 'Choisissez la destination du transfert (référence, télé-expertise ou téléconsultation).'
+                            : 'Que devient le patient à la fin de la consultation ?'}
+                        </p>
                       </div>
                     </div>
 
                     <div className={s.issues} role="radiogroup" aria-label="Issue de la consultation">
-                      {/* « Hospitalisation » retirée des issues (médecin comme infirmier·ère) ; appel d'urgence réservé à l'infirmier·ère */}
-                      {/* Fiche en lecture : l'issue choisie reste toujours visible (ex. anciennes consultations avec hospitalisation) */}
-                      {/* Médecin : tout sauf « Envoyer au médecin » (réservé à l'infirmier·ère) ; l'appel d'urgence vise les médecins de son service */}
-                      {ISSUES.filter((i) => (lecture && v.modeSortie === i.id) || i.id !== 'hospitalisation')
+                      {/* « Hospitalisation » retirée des issues (médecin comme infirmier·ère) ; en transfert ultérieur : Référence, Télé-expertise ou Téléconsultation */}
+                      {ISSUES.filter((i) =>
+                        editionIssue
+                          ? ['envoi-medecin', 'teleexpertise', 'teleconsultation'].includes(i.id)
+                          : (lecture && v.modeSortie === i.id) || i.id !== 'hospitalisation',
+                      )
                         .map((i) => (!infirmier && i.id === 'urgence' ? { ...i, detail: 'Les médecins de votre service, dans le réseau des hôpitaux utilisant GEMMA, sont appelés' } : i))
                         .map((i) => {
                         const actif = i.id === 'teleexpertise' ? expertise : v.modeSortie === i.id;
@@ -1397,12 +1555,17 @@ export default function FormulaireConsultation() {
                     </div>
 
                     {/* Fiche terminée : détails de l'issue choisie */}
-                    {lecture && fiche.suite && <SuiteDonnee suite={fiche.suite} consultationId={Number(id)} />}
+                    {lecture && !editionIssue && fiche.suite && <SuiteDonnee suite={fiche.suite} consultationId={Number(id)} />}
 
-                    {v.modeSortie === 'teleconsultation' && !lecture && <IssueTelemedecine valeur={tele} onChange={setTele} />}
+                    {/* Issue « Sortie » : possibilité de joindre des documents facultatifs */}
+                    {v.modeSortie === 'sortie' && !lecture && <PiecesAJoindre facultatif pieces={pieces} onChange={setPieces} />}
+
+                    {v.modeSortie === 'teleconsultation' && (!lecture || editionIssue) && <IssueTelemedecine valeur={tele} onChange={setTele} />}
 
                     {/* Référence du patient (interne / externe), infirmier·ère comme médecin */}
-                    {v.modeSortie === 'envoi-medecin' && !lecture && <IssueReference valeur={referenceSaisie} onChange={setReferenceSaisie} envoiDirect={infirmier} />}
+                    {v.modeSortie === 'envoi-medecin' && (!lecture || editionIssue) && (
+                      <IssueReference valeur={referenceSaisie} onChange={setReferenceSaisie} envoiDirect={infirmier && !editionIssue} />
+                    )}
 
                     {v.modeSortie === 'urgence' && !lecture && (
                       <div className={s.hospBloc}>
@@ -1436,7 +1599,7 @@ export default function FormulaireConsultation() {
                     {v.modeSortie === 'hospitalisation' && !lecture && <IssueHospitalisation valeur={hosp.diagnostic || !v.diagnostic ? hosp : { ...hosp, diagnostic: v.diagnostic }} onChange={setHosp} />}
 
                     {/* Télé-expertise : en interne (médecin de l'hôpital) ou en externe (autre établissement), documents partagés */}
-                    {expertise && !lecture && (
+                    {expertise && (!lecture || editionIssue) && (
                       <>
                         {/* Télé-expertise (interne / externe) et type de demande (urgente / programmée) sur la même ligne */}
                         <div className={s.ligneChoixDouble}>
@@ -1522,6 +1685,17 @@ export default function FormulaireConsultation() {
                         </div>
                       ))}
                     </dl>
+
+                    {editionIssue && (
+                      <div style={{ display: 'flex', justifyContent: 'flex-end', gap: 10, marginTop: 12 }}>
+                        <button type="button" className={c.secondaire} onClick={annulerEditionIssue} disabled={envoi}>
+                          <FaTimes aria-hidden="true" /> Annuler
+                        </button>
+                        <button type="button" className={c.principal} onClick={() => void validerModificationIssue()} disabled={envoi}>
+                          <FaPaperPlane aria-hidden="true" /> {envoi ? 'Transfert en cours…' : 'Confirmer le transfert'}
+                        </button>
+                      </div>
+                    )}
                   </div>
                 )}
 
@@ -1569,9 +1743,24 @@ export default function FormulaireConsultation() {
                 Suivant <FaArrowRight aria-hidden="true" />
               </button>
             ) : lecture ? (
-              <button type="button" className={c.secondaire} onClick={() => navigate(-1)}>
-                Retour
-              </button>
+              fiche.peutModifierIssue && !editionIssue ? (
+                <button type="button" className={c.principal} onClick={ouvrirEditionIssue}>
+                  <FaShareSquare aria-hidden="true" /> Modifier l’issue / Transférer
+                </button>
+              ) : editionIssue ? (
+                <div style={{ display: 'flex', gap: 8 }}>
+                  <button type="button" className={c.secondaire} onClick={annulerEditionIssue} disabled={envoi}>
+                    <FaTimes aria-hidden="true" /> Annuler
+                  </button>
+                  <button type="button" className={c.principal} onClick={() => void validerModificationIssue()} disabled={envoi}>
+                    <FaPaperPlane aria-hidden="true" /> {envoi ? 'Transfert…' : 'Confirmer le transfert'}
+                  </button>
+                </div>
+              ) : (
+                <button type="button" className={c.secondaire} onClick={() => navigate(-1)}>
+                  Retour
+                </button>
+              )
             ) : (
               <button type="button" className={c.principal} onClick={demanderFin} disabled={envoi}>
                 {v.modeSortie === 'envoi-medecin' ? <FaPaperPlane aria-hidden="true" /> : <FaSave aria-hidden="true" />}{' '}
@@ -1693,8 +1882,8 @@ export default function FormulaireConsultation() {
           {lecture && fiche.suite && <SuiteDonnee suite={fiche.suite} consultationId={Number(id)} />}
 
 
-          {/* Documents joints à la référence (interne / externe) */}
-          {lecture && (fiche.valeurs.modeSortie === 'refere-interne' || fiche.valeurs.modeSortie === 'refere-externe') && (
+          {/* Documents joints à la consultation (sortie ou référence interne / externe) */}
+          {lecture && (fiche.valeurs.modeSortie === 'sortie' || fiche.valeurs.modeSortie === 'refere-interne' || fiche.valeurs.modeSortie === 'refere-externe') && (
             <DocumentsReference consultationId={fiche.consultation.id} documents={references} onChange={setReferences} />
           )}
 

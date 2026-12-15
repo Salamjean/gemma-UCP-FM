@@ -288,6 +288,32 @@ const agentSante = (prefixe: 'infirmier' | 'doctor' | 'regulateur') => ({
     /** Charger un fichier joint en Blob pour l'aperçu (PDF / image) */
     apercuFichierParcours: (id: number, consultationId: number, docId: string) =>
       lireBlob(`/${prefixe}/patients/${id}/parcours/${consultationId}/fichiers/${encodeURIComponent(docId)}?apercu=1`),
+    /** Compléter les prescriptions d'une consultation depuis le dossier médical */
+    completerPrescriptions: (
+      id: number,
+      consultationId: number,
+      payload: {
+        medicaments?: { drugId?: number; nom?: string; unite?: string; quantite?: number; posologie?: string; duree?: string; voie?: string; conseil?: string }[];
+        examens?: string[];
+        arret?: { dateDebut: string; dateFin: string; nbJour: number };
+      },
+    ) =>
+      request<{ success: boolean; message: string }>(`/${prefixe}/patients/${id}/parcours/${consultationId}/prescriptions`, {
+        method: 'POST',
+        body: JSON.stringify(payload),
+      }),
+    /** Ajouter des fichiers joints à une consultation depuis le dossier médical */
+    ajouterFichiersParcours: (id: number, consultationId: number, data: FormData) =>
+      request<{ success: boolean; message: string }>(`/${prefixe}/patients/${id}/parcours/${consultationId}/fichiers`, {
+        method: 'POST',
+        body: data,
+      }),
+    /** Modifier le bilan médical (motif, examen physique, diagnostic) d'une consultation depuis le dossier médical */
+    modifierBilan: (id: number, consultationId: number, payload: { motif: string; examenPhysique?: string | null; diagnostic?: string | null }) =>
+      request<{ success: boolean; message: string }>(`/${prefixe}/patients/${id}/parcours/${consultationId}/bilan`, {
+        method: 'PUT',
+        body: JSON.stringify(payload),
+      }),
     modifier: (id: number, data: MiseAJourPatientSaisie) =>
       request<{ success: boolean; message: string; nomComplet: string }>(`/${prefixe}/patients/${id}`, { method: 'PUT', body: JSON.stringify(data) }),
   },
@@ -343,6 +369,12 @@ const formulaireConsultation = (racine: string) => ({
   },
   /** « Consulter » puis sortie sans issue : la consultation (vierge) est supprimée, comme si de rien n'était */
   annuler: (id: number) => request<{ success: boolean; message: string }>(`${racine}/${id}/annuler`, { method: 'DELETE' }),
+  /** Modification ultérieure de l'issue d'une consultation terminée (télé-expertise, référence ou téléconsultation) */
+  modifierIssue: (id: number, corps: Record<string, unknown>) =>
+    request<{ success: boolean; message: string; consultationSuivante?: number | null; referencePatient?: { id: number; code: string } | null }>(`${racine}/${id}/issue`, {
+      method: 'POST',
+      body: JSON.stringify(corps),
+    }),
   /** Infirmier·ère : « Envoyer au médecin » — consultation non terminée, passée au médecin avec la saisie */
   envoyerMedecin: (id: number, doctorId: number, valeurs: Record<string, unknown>) =>
     request<{ success: boolean; message: string; medecin: string }>(`${racine}/${id}/envoyer-medecin`, {

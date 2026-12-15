@@ -1,6 +1,8 @@
-import { Body, Controller, Get, Param, ParseIntPipe, Post, Query, Req, Res, UseGuards, Put } from '@nestjs/common';
+import { Body, Controller, Get, Param, ParseIntPipe, Post, Query, Req, Res, UploadedFiles, UseGuards, UseInterceptors, Put } from '@nestjs/common';
+import { FilesInterceptor } from '@nestjs/platform-express';
 import type { Request, Response } from 'express';
 import { contexteAudit } from '../../../common/audit/audit.service';
+import { DOCUMENT_MAX_SIZE, DOCUMENTS_MAX_PAR_ENVOI } from '../../../common/documents-prives';
 import type { JwtPayload } from '../../auth/auth.service';
 import { JwtAuthGuard } from '../../auth/jwt-auth.guard';
 import { Roles } from '../../auth/roles.decorator';
@@ -8,6 +10,7 @@ import { RolesGuard } from '../../auth/roles.guard';
 import { InfirmierAccueilService } from '../../infirmier/gestion-patients/accueil.service';
 import { InfirmierDossierService } from '../../infirmier/gestion-patients/dossier.service';
 import { AffectationDto, InscriptionPatientDto, MiseAJourPatientDto } from '../../infirmier/gestion-patients/dto/accueil.dto';
+import { CompleterPrescriptionsDto, ModifierBilanDto } from '../../infirmier/gestion-patients/dto/completer-prescriptions.dto';
 import { InfirmierPatientsService, RecherchePatientParams } from '../../infirmier/gestion-patients/patients.service';
 import { CreerPermissionDto, InfirmierPermissionsService } from '../../infirmier/permissions/permissions.service';
 import { InfirmierPlanningService, MajDisponibilitesDto } from '../../infirmier/planning/planning.service';
@@ -89,6 +92,48 @@ export class DoctorAgentController {
     res.setHeader('Content-Type', doc.type || 'application/octet-stream');
     res.setHeader('Content-Disposition', `${apercu === '1' ? 'inline' : 'attachment'}; filename="${encodeURIComponent(doc.nom)}"`);
     res.send(contenu);
+  }
+
+  /** Compléter les prescriptions d'une consultation depuis le dossier médical */
+  @Post('patients/:id/parcours/:consultationId/prescriptions')
+  completerPrescriptions(
+    @Req() req: Req_,
+    @Param('id', ParseIntPipe) id: number,
+    @Param('consultationId', ParseIntPipe) consultationId: number,
+    @Body() dto: CompleterPrescriptionsDto,
+  ) {
+    return this.dossiers.completerPrescriptions(req.user.sub, id, consultationId, dto, 'doctor');
+  }
+
+  /** Ajouter des fichiers joints à une consultation depuis le dossier médical */
+  @Post('patients/:id/parcours/:consultationId/fichiers')
+  @UseInterceptors(FilesInterceptor('fichiers', DOCUMENTS_MAX_PAR_ENVOI, { limits: { fileSize: DOCUMENT_MAX_SIZE } }))
+  ajouterFichiersParcours(
+    @Req() req: Req_,
+    @Param('id', ParseIntPipe) id: number,
+    @Param('consultationId', ParseIntPipe) consultationId: number,
+    @UploadedFiles() fichiers: Express.Multer.File[],
+    @Body('libelles') libelles: string | string[],
+  ) {
+    return this.dossiers.ajouterFichiersParcours(
+      req.user.sub,
+      id,
+      consultationId,
+      fichiers ?? [],
+      Array.isArray(libelles) ? libelles : libelles ? [libelles] : [],
+      'doctor',
+    );
+  }
+
+  /** Modifier le bilan médical (motif, examen physique, diagnostic) d'une consultation depuis le dossier médical */
+  @Put('patients/:id/parcours/:consultationId/bilan')
+  modifierBilan(
+    @Req() req: Req_,
+    @Param('id', ParseIntPipe) id: number,
+    @Param('consultationId', ParseIntPipe) consultationId: number,
+    @Body() dto: ModifierBilanDto,
+  ) {
+    return this.dossiers.modifierBilan(req.user.sub, id, consultationId, dto, 'doctor');
   }
 
   @Get('patients/:id/identite')

@@ -197,10 +197,11 @@
 .age {
   display: flex;
   align-items: center;
+  gap: 4px;
   flex-shrink: 0;
-  width: 92px;
+  width: 126px;
   height: 44px;
-  padding: 0 10px;
+  padding: 0 8px;
   border: 1px solid transparent;
   border-radius: 10px;
   background: #f3f5fb;
@@ -221,6 +222,18 @@
 .age small {
   font-size: 0.72rem;
   color: var(--dash-muted);
+}
+
+.age select {
+  flex-shrink: 0;
+  border: none;
+  outline: none;
+  background: transparent;
+  color: var(--dash-muted);
+  font-size: 0.78rem;
+  font-weight: 600;
+  font-family: inherit;
+  cursor: pointer;
 }
 
 .dateAge > input:focus,

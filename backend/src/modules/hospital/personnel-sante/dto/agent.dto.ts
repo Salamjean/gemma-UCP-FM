@@ -85,9 +85,10 @@ export class AgentDto {
   @IsString()
   passwordConfirmation?: string;
 
-  @Transform(trim)
+  @IsOptional()
+  @Transform(texte)
   @Matches(/^[0-9]{10}$/, { message: 'Le contact doit contenir exactement 10 chiffres' })
-  contact: string;
+  contact?: string;
 
   @IsOptional()
   @Transform(texte)

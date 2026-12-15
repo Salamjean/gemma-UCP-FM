@@ -3,16 +3,21 @@ import { useEffect, useState } from 'react';
 import {
   FaArrowLeft,
   FaBriefcase,
+  FaCheck,
   FaChevronDown,
+  FaEdit,
   FaFileMedical,
   FaHospital,
   FaMapMarkerAlt,
   FaNotesMedical,
+  FaPaperclip,
   FaPhoneAlt,
+  FaPlus,
   FaRoute,
   FaPills,
   FaSearch,
   FaStethoscope,
+  FaTimes,
   FaUserMd,
   FaUserNurse,
   FaVideo,
@@ -20,10 +25,11 @@ import {
 } from 'react-icons/fa';
 import { Link, useNavigate, useParams } from 'react-router-dom';
 import ModifierPatient from '../../Accueil/ModifierPatient';
+import CompleterPrescriptions from './CompleterPrescriptions';
 import { alerte, messageErreur } from '../../../../services/alertes';
 import { apiAgent, uploadUrl, type EspaceAgent } from '../../../../services/api';
 import c from '../../../../styles/espace.module.css';
-import type { DossierMedical as Dossier } from '../../../../types';
+import type { DossierMedical as Dossier, InterventionDossier } from '../../../../types';
 import s from './DossierMedical.module.css';
 import { age, CONSTANTES, dateHeure, initiales } from './outils';
 
@@ -42,7 +48,49 @@ export default function DossierMedical({ espace = 'infirmier' }: { espace?: Espa
   const [ouverte, setOuverte] = useState<number | null>(null);
   const [imgErreur, setImgErreur] = useState(false);
   const [miseAJour, setMiseAJour] = useState(false);
+  const [interventionAjout, setInterventionAjout] = useState<InterventionDossier | null>(null);
+  const [bilanEdition, setBilanEdition] = useState<{
+    id: number;
+    motif: string;
+    examenPhysique: string;
+    diagnostic: string;
+    focus?: 'motif' | 'examenPhysique' | 'diagnostic';
+  } | null>(null);
+  const [envoiBilan, setEnvoiBilan] = useState(false);
   const [rechargement, setRechargement] = useState(0);
+
+  const ouvrirEditionBilan = (it: InterventionDossier, focus?: 'motif' | 'examenPhysique' | 'diagnostic') => {
+    setBilanEdition({
+      id: it.id,
+      motif: it.motif === 'Non renseigné' ? '' : it.motif,
+      examenPhysique: it.examenPhysique ?? '',
+      diagnostic: it.diagnostic ?? '',
+      focus,
+    });
+  };
+
+  const enregistrerBilan = async (patientId: number) => {
+    if (!bilanEdition) return;
+    if (!bilanEdition.motif.trim()) {
+      alerte.attention('Le motif de consultation est obligatoire.');
+      return;
+    }
+    setEnvoiBilan(true);
+    try {
+      const r = await apiAgent(espace).patients.modifierBilan(patientId, bilanEdition.id, {
+        motif: bilanEdition.motif.trim(),
+        examenPhysique: bilanEdition.examenPhysique.trim() || null,
+        diagnostic: bilanEdition.diagnostic.trim() || null,
+      });
+      alerte.succes(r.message);
+      setBilanEdition(null);
+      setRechargement((x) => x + 1);
+    } catch (e) {
+      alerte.echec(`Modification impossible : ${messageErreur(e)}`);
+    } finally {
+      setEnvoiBilan(false);
+    }
+  };
   // Recherche dans l'historique : n° de consultation ou nom (médecin, infirmier·ère, hôpital, service, motif, diagnostic)
   const [recherche, setRecherche] = useState('');
 
@@ -51,7 +99,7 @@ export default function DossierMedical({ espace = 'infirmier' }: { espace?: Espa
       .patients.dossier(Number(id))
       .then((d) => {
         setDossier(d);
-        setOuverte(d.interventions[0]?.id ?? null); // la plus récente ouverte par défaut
+        setOuverte((prev) => prev ?? d.interventions[0]?.id ?? null); // garde l'intervention ouverte lors d'un rechargement
       })
       .catch((e) => {
         setErreur(true);
@@ -273,25 +321,94 @@ export default function DossierMedical({ espace = 'infirmier' }: { espace?: Espa
 
                           {/* Bilan */}
                           <div className={s.carte}>
-                            <h3>
-                              <FaNotesMedical aria-hidden="true" /> Bilan médical & diagnostic
-                            </h3>
-                            <dl className={s.bilan}>
-                              <div>
-                                <dt>Motif</dt>
-                                <dd>{it.motif}</dd>
-                              </div>
-                              {it.examenPhysique && (
-                                <div>
-                                  <dt>Examen physique</dt>
-                                  <dd>{it.examenPhysique}</dd>
-                                </div>
+                            <div className={s.carteEntete}>
+                              <h3>
+                                <FaNotesMedical aria-hidden="true" /> Bilan médical & diagnostic
+                              </h3>
+                              {bilanEdition?.id !== it.id && (
+                                <button
+                                  type="button"
+                                  className={s.boutonCompleter}
+                                  onClick={() => ouvrirEditionBilan(it, 'motif')}
+                                  title="Modifier le motif, l'examen physique et le diagnostic"
+                                >
+                                  <FaEdit aria-hidden="true" /> Modifier
+                                </button>
                               )}
-                              <div>
-                                <dt>Diagnostic retenu</dt>
-                                <dd>{it.diagnostic ?? 'Aucun diagnostic spécifique enregistré'}</dd>
+                            </div>
+
+                            {bilanEdition?.id === it.id ? (
+                              <div className={s.bilanForm}>
+                                <label className={s.bilanChamp}>
+                                  <span>Motif *</span>
+                                  <textarea
+                                    rows={2}
+                                    value={bilanEdition.motif}
+                                    onChange={(e) => setBilanEdition((b) => (b ? { ...b, motif: e.target.value } : b))}
+                                    placeholder="Motif de consultation…"
+                                    autoFocus={bilanEdition.focus === 'motif'}
+                                  />
+                                </label>
+                                <label className={s.bilanChamp}>
+                                  <span>Examen physique</span>
+                                  <textarea
+                                    rows={2}
+                                    value={bilanEdition.examenPhysique}
+                                    onChange={(e) => setBilanEdition((b) => (b ? { ...b, examenPhysique: e.target.value } : b))}
+                                    placeholder="Observations de l'examen physique…"
+                                    autoFocus={bilanEdition.focus === 'examenPhysique'}
+                                  />
+                                </label>
+                                <label className={s.bilanChamp}>
+                                  <span>Diagnostic retenu</span>
+                                  <textarea
+                                    rows={2}
+                                    value={bilanEdition.diagnostic}
+                                    onChange={(e) => setBilanEdition((b) => (b ? { ...b, diagnostic: e.target.value } : b))}
+                                    placeholder="Diagnostic retenu…"
+                                    autoFocus={bilanEdition.focus === 'diagnostic'}
+                                  />
+                                </label>
+                                <div className={s.bilanActions}>
+                                  <button type="button" className={s.boutonAnnuler} onClick={() => setBilanEdition(null)} disabled={envoiBilan}>
+                                    <FaTimes aria-hidden="true" /> Annuler
+                                  </button>
+                                  <button type="button" className={s.boutonValider} onClick={() => void enregistrerBilan(patient.id)} disabled={envoiBilan}>
+                                    <FaCheck aria-hidden="true" /> {envoiBilan ? 'Enregistrement…' : 'Enregistrer'}
+                                  </button>
+                                </div>
                               </div>
-                            </dl>
+                            ) : (
+                              <dl className={s.bilan}>
+                                <div>
+                                  <dt className={s.bilanEnteteChamp}>
+                                    <span>Motif</span>
+                                    <button type="button" className={s.boutonChampEdit} onClick={() => ouvrirEditionBilan(it, 'motif')} title="Modifier le motif">
+                                      <FaEdit aria-hidden="true" /> Modifier
+                                    </button>
+                                  </dt>
+                                  <dd>{it.motif}</dd>
+                                </div>
+                                <div>
+                                  <dt className={s.bilanEnteteChamp}>
+                                    <span>Examen physique</span>
+                                    <button type="button" className={s.boutonChampEdit} onClick={() => ouvrirEditionBilan(it, 'examenPhysique')} title="Modifier l'examen physique">
+                                      <FaEdit aria-hidden="true" /> Modifier
+                                    </button>
+                                  </dt>
+                                  <dd>{it.examenPhysique ?? 'Non renseigné'}</dd>
+                                </div>
+                                <div>
+                                  <dt className={s.bilanEnteteChamp}>
+                                    <span>Diagnostic retenu</span>
+                                    <button type="button" className={s.boutonChampEdit} onClick={() => ouvrirEditionBilan(it, 'diagnostic')} title="Modifier le diagnostic">
+                                      <FaEdit aria-hidden="true" /> Modifier
+                                    </button>
+                                  </dt>
+                                  <dd>{it.diagnostic ?? 'Aucun diagnostic spécifique enregistré'}</dd>
+                                </div>
+                              </dl>
+                            )}
                             {it.antecedents && (
                               <div className={s.antecedents}>
                                 <span className={s.sousTitre}>Antécédents du registre</span>
@@ -316,9 +433,19 @@ export default function DossierMedical({ espace = 'infirmier' }: { espace?: Espa
 
                           {/* Ordonnances & documents */}
                           <div className={s.carte}>
-                            <h3>
-                              <FaPills aria-hidden="true" /> Prescriptions & documents
-                            </h3>
+                            <div className={s.carteEntete}>
+                              <h3>
+                                <FaPills aria-hidden="true" /> Prescriptions & documents
+                              </h3>
+                              <button
+                                type="button"
+                                className={s.boutonCompleter}
+                                onClick={() => setInterventionAjout(it)}
+                                title="Ajouter un document ou une prescription pour cette intervention"
+                              >
+                                <FaPlus aria-hidden="true" /> Ajouter
+                              </button>
+                            </div>
                             {it.ordonnances.length === 0 ? (
                               <p className={s.note}>Aucune ordonnance émise lors de cette intervention.</p>
                             ) : (
@@ -347,11 +474,16 @@ export default function DossierMedical({ espace = 'infirmier' }: { espace?: Espa
                                 </div>
                               ))
                             )}
-                            {(it.documents.examen || it.documents.arret || it.documents.hospitalisation) && (
+                            {(it.documents.examen || it.documents.arret || it.documents.hospitalisation || (it.documents.nbFichiers ?? 0) > 0) && (
                               <div className={s.pastilles}>
                                 {it.documents.examen && <span className={`${c.badge} ${s.badgeInfo}`}>Bulletin d'examen demandé</span>}
                                 {it.documents.arret && <span className={`${c.badge} ${s.badgeInfo}`}>Arrêt de travail délivré</span>}
                                 {it.documents.hospitalisation && <span className={`${c.badge} ${s.badgeRisque}`}>Hospitalisation requise</span>}
+                                {(it.documents.nbFichiers ?? 0) > 0 && (
+                                  <span className={`${c.badge} ${s.badgeInfo}`}>
+                                    <FaPaperclip aria-hidden="true" /> {it.documents.nbFichiers} fichier{(it.documents.nbFichiers ?? 0) > 1 ? 's' : ''} joint{(it.documents.nbFichiers ?? 0) > 1 ? 's' : ''}
+                                  </span>
+                                )}
                               </div>
                             )}
                           </div>
@@ -377,6 +509,18 @@ export default function DossierMedical({ espace = 'infirmier' }: { espace?: Espa
           onFermer={() => setMiseAJour(false)}
           onEnregistre={() => {
             setMiseAJour(false);
+            setRechargement((x) => x + 1);
+          }}
+        />
+      )}
+      {interventionAjout && (
+        <CompleterPrescriptions
+          espace={espace}
+          patientId={patient.id}
+          intervention={interventionAjout}
+          onFermer={() => setInterventionAjout(null)}
+          onEnregistre={() => {
+            setInterventionAjout(null);
             setRechargement((x) => x + 1);
           }}
         />

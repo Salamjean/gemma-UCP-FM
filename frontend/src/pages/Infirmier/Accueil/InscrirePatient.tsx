@@ -34,6 +34,45 @@ const PIECES = ['CNI', 'Passeport', 'Attestation', 'Permis de conduire', 'Carte 
 export const ouvrirConsultation = (espace: EspaceAgent, consultationId: number) =>
   espace === 'medecin' ? `/medecin/consultations/${consultationId}` : `/infirmier/consultations/medicale/${consultationId}`;
 
+export type UniteAge = 'ans' | 'mois' | 'jours';
+
+const p2 = (x: number) => String(x).padStart(2, '0');
+const dateIso = (d: Date) => `${d.getFullYear()}-${p2(d.getMonth() + 1)}-${p2(d.getDate())}`;
+
+/** Calcule une date de naissance ISO (« AAAA-MM-JJ ») à partir d'un âge saisi en ans, mois ou jours */
+export function calculerDateDepuisAge(valeur: string, unite: UniteAge): string {
+  if (valeur === '') return '';
+  const n = Number(valeur);
+  if (Number.isNaN(n) || n < 0) return '';
+  const auj = new Date();
+  if (unite === 'ans') {
+    if (n > 130) return '';
+    return n === 0 ? dateIso(auj) : `${auj.getFullYear() - n}-01-01`;
+  }
+  if (unite === 'mois') {
+    if (n > 120) return '';
+    return dateIso(new Date(auj.getFullYear(), auj.getMonth() - n, Math.min(auj.getDate(), 28)));
+  }
+  if (n > 365) return '';
+  return dateIso(new Date(auj.getFullYear(), auj.getMonth(), auj.getDate() - n));
+}
+
+/** Déduit l'âge et l'unité la plus adaptée (ans, mois ou jours) à partir d'une date ISO */
+export function calculerAgeDepuisDate(iso: string): { age: string; unite: UniteAge } {
+  if (!iso) return { age: '', unite: 'ans' };
+  const n = new Date(`${iso}T00:00:00`);
+  if (Number.isNaN(n.getTime())) return { age: '', unite: 'ans' };
+  const auj = new Date();
+  let annees = auj.getFullYear() - n.getFullYear();
+  if (auj.getMonth() < n.getMonth() || (auj.getMonth() === n.getMonth() && auj.getDate() < n.getDate())) annees--;
+  if (annees >= 1) return { age: String(annees), unite: 'ans' };
+  let mois = (auj.getFullYear() - n.getFullYear()) * 12 + (auj.getMonth() - n.getMonth());
+  if (auj.getDate() < n.getDate()) mois--;
+  if (mois >= 1) return { age: String(mois), unite: 'mois' };
+  const jours = Math.floor((new Date(auj.getFullYear(), auj.getMonth(), auj.getDate()).getTime() - n.getTime()) / 86_400_000);
+  return jours >= 0 ? { age: String(jours), unite: 'jours' } : { age: '', unite: 'ans' };
+}
+
 /**
  */
 export default function InscrirePatient({ espace = 'infirmier' }: { espace?: EspaceAgent } = {}) {
@@ -57,25 +96,25 @@ export default function InscrirePatient({ espace = 'infirmier' }: { espace?: Esp
   const pays = "Côte d'Ivoire"; // champ grisé (non modifiable)
   const [situation, setSituation] = useState('celibataire'); // Célibataire par défaut
   const [profession, setProfession] = useState('');
-  /** Âge saisi quand la date de naissance est inconnue → date "01/01/(année − âge)" */
+  /** Âge saisi quand la date de naissance est inconnue (en ans, mois ou jours) */
   const [age, setAge] = useState('');
+  const [uniteAge, setUniteAge] = useState<UniteAge>('ans');
 
-  const anneeCourante = new Date().getFullYear();
-  /** Âge → date de naissance au 1er janvier (le backend numérote le dossier comme Laravel si plusieurs patients ont la même date) */
   const saisirAge = (v: string) => {
     const a = v.replace(/\D/g, '').slice(0, 3);
     setAge(a);
-    setDateNaissance(a === '' || Number(a) > 130 ? '' : `${anneeCourante - Number(a)}-01-01`);
+    setDateNaissance(calculerDateDepuisAge(a, uniteAge));
   };
-  /** Date → âge affiché à côté */
+  const changerUniteAge = (u: UniteAge) => {
+    setUniteAge(u);
+    if (age !== '') setDateNaissance(calculerDateDepuisAge(age, u));
+  };
+  /** Date → âge + unité affichés à côté */
   const saisirDate = (v: string) => {
     setDateNaissance(v);
-    if (!v) return setAge('');
-    const n = new Date(`${v}T00:00:00`);
-    const auj = new Date();
-    let a = auj.getFullYear() - n.getFullYear();
-    if (auj.getMonth() < n.getMonth() || (auj.getMonth() === n.getMonth() && auj.getDate() < n.getDate())) a--;
-    setAge(a >= 0 ? String(a) : '');
+    const res = calculerAgeDepuisDate(v);
+    setAge(res.age);
+    setUniteAge(res.unite);
   };
   // Étape 2
   const [telephone, setTelephone] = useState('');
@@ -323,9 +362,13 @@ export default function InscrirePatient({ espace = 'infirmier' }: { espace?: Esp
                     </label>
                     <div className={s.dateAge}>
                       <input id="naissance" type="date" max={new Date().toISOString().slice(0, 10)} value={dateNaissance} onChange={(e) => saisirDate(e.target.value)} />
-                      <span className={s.age} title="Âge si la date de naissance est inconnue : la date sera le 1er janvier de l'année calculée">
+                      <span className={s.age} title="Âge si la date de naissance est inconnue (en ans, mois ou jours)">
                         <input inputMode="numeric" placeholder="Âge" value={age} onChange={(e) => saisirAge(e.target.value)} aria-label="Âge du patient (si la date de naissance est inconnue)" />
-                        <small>ans</small>
+                        <select value={uniteAge} onChange={(e) => changerUniteAge(e.target.value as UniteAge)} aria-label="Unité de l'âge">
+                          <option value="ans">ans</option>
+                          <option value="mois">mois</option>
+                          <option value="jours">jours</option>
+                        </select>
                       </span>
                     </div>
                   </div>

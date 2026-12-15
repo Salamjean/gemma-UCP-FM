@@ -9,7 +9,7 @@ import { Roles } from '../../auth/roles.decorator';
 import { RolesGuard } from '../../auth/roles.guard';
 import { DoctorConsultationsService } from './consultations.service';
 import { ProgrammationTelemedecineDto, ProgrammationTelemedecineService } from './programmation.service';
-import { ConsultationCurativeDto, EnvoiMedecinDto } from './dto/consultation.dto';
+import { ConsultationCurativeDto, EnvoiMedecinDto, ModifierIssueDto } from './dto/consultation.dto';
 
 type Req_ = Request & { user: JwtPayload };
 
@@ -130,6 +130,12 @@ export class InfirmierConsultationMedicaleController {
   @Get('references-patient/:refId')
   ficheReference(@Req() req: Req_, @Param('refId', ParseIntPipe) refId: number) {
     return this.service.ficheReference(req.user.sub, refId, 'infirmier');
+  }
+
+  /** POST …/consultations-medicales/:id/issue → modifier l'issue d'une consultation terminée pour transférer le dossier */
+  @Post(':id/issue')
+  modifierIssue(@Req() req: Req_, @Param('id', ParseIntPipe) id: number, @Body() dto: ModifierIssueDto) {
+    return this.service.modifierIssue(req.user.sub, id, dto, 'infirmier');
   }
 
   @Get(':id/documents')

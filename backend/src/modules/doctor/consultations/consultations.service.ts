@@ -6,7 +6,7 @@ import { laravelHash, laravelNow } from '../../../common/laravel';
 import { creneauDuJour } from '../../infirmier/gestion-patients/accueil.service';
 import { InfirmierConsultationsService } from '../../infirmier/consultations/consultations.service';
 import { configLiveKit, lancerUrgence } from '../../../common/appel-video';
-import { ConsultationCurativeDto, NaissanceDto } from './dto/consultation.dto';
+import { ConsultationCurativeDto, ModifierIssueDto, NaissanceDto } from './dto/consultation.dto';
 import { MATERNITE, nettoyerMaternite, typeMaternite, type TypeMaternite } from './dto/maternite';
 import { permissionEnCours, SQL_EN_PERMISSION } from '../../../common/permission-en-cours';
 
@@ -639,6 +639,8 @@ export class DoctorConsultationsService {
       suite,
       // Terminée, ou ouverte par l'infirmier·ère qui n'en est pas l'auteur (consultation du médecin) : lecture seule
       lecture: Number(c.status) === 1 || !this.attribuee(c, d),
+      /** Consultation terminée appartenant à l'agent : l'issue peut être modifiée pour transférer le dossier (télé-expertise, référence, téléconsultation) */
+      peutModifierIssue: Number(c.status) === 1 && this.attribuee(c, d),
       /** Formulaire à afficher : consultation prénatale (CPN), postnatale ou curative */
       type: typeMat ?? 'curative',
       /** Registre de maternité (CPN / postnatale) */
@@ -1669,13 +1671,13 @@ export class DoctorConsultationsService {
   }
 
   /** Issues qui autorisent des documents joints */
-  static readonly ISSUES_REFERENCE = ['refere-interne', 'refere-externe'];
+  static readonly ISSUES_REFERENCE = ['sortie', 'refere-interne', 'refere-externe'];
 
   private presenterReference(x: DocumentPrive) {
     return { id: x.id, libelle: x.libelle, nom: x.nom, type: x.type, taille: x.taille, ajouteLe: x.ajouteLe };
   }
 
-  /** Consultation du médecin, terminée et référée (interne ou externe) */
+  /** Consultation du médecin, terminée et autorisant des pièces jointes (sortie ou référée interne / externe) */
   private async consultationReferee(userId: number, consultationId: number, role: 'doctor' | 'infirmier') {
     const d = await this.acteur(userId, role);
     const [c] = await this.db.query(
@@ -1689,12 +1691,12 @@ export class DoctorConsultationsService {
     if (!this.attribuee(c, d)) throw new ForbiddenException("Cette consultation n'est pas attribuée à votre compte.");
     const issue = String(c.issue_consultation ?? '').toLowerCase();
     if (!DoctorConsultationsService.ISSUES_REFERENCE.includes(issue)) {
-      throw new BadRequestException('Les documents ne peuvent être joints qu’à une consultation référée (en interne ou en externe).');
+      throw new BadRequestException('Les documents ne peuvent être joints qu’à une consultation avec issue sortie ou référée.');
     }
     return { d, c };
   }
 
-  /** Documents joints à la référence d'une consultation */
+  /** Documents joints à la consultation (sortie ou référence) */
   async references(userId: number, consultationId: number, role: 'doctor' | 'infirmier' = 'doctor') {
     await this.consultationReferee(userId, consultationId, role);
     return (await listerDocuments(this.db, consultationId)).map((x) => this.presenterReference(x));
@@ -1706,7 +1708,7 @@ export class DoctorConsultationsService {
     const ajoutes = await ajouterDocuments(this.db, consultationId, fichiers, libelles, userId);
     return {
       success: true,
-      message: ajoutes > 1 ? `${ajoutes} documents joints à la référence.` : 'Document joint à la référence.',
+      message: ajoutes > 1 ? `${ajoutes} documents joints à la consultation.` : 'Document joint à la consultation.',
       documents: (await listerDocuments(this.db, consultationId)).map((x) => this.presenterReference(x)),
     };
   }
@@ -2814,5 +2816,386 @@ export class DoctorConsultationsService {
       /** Référence du patient : fiche de référence à imprimer (id, n°) */
       referencePatient,
     };
+  }
+
+  /**
+   * Modification ultérieure de l'issue d'une consultation déjà terminée :
+   * permet de transférer plus tard le dossier pour une télé-expertise, une référence ou une téléconsultation.
+   */
+  async modifierIssue(userId: number, consultationId: number, dto: ModifierIssueDto, role: 'doctor' | 'infirmier' = 'doctor') {
+    const d = await this.acteur(userId, role);
+    const infirmier = role === 'infirmier';
+    const [c] = await this.db.query(
+      `SELECT c.id, c.status, c.doctor_id, c.patient_id, c.poids, c.taille, c.imc, c.temperature, c.tension_arterielle, c.pouls,
+              c.hospital_id, c.infirmier_id, c.prestation_hospital_id, c.saturation_oxygene, c.motif_consultation,
+              p.code_patient
+         FROM consultations c JOIN patients p ON p.id = c.patient_id
+        WHERE c.id = ? AND c.deleted_at IS NULL LIMIT 1`,
+      [consultationId],
+    );
+    if (!c) throw new NotFoundException('Consultation introuvable.');
+    if (!this.attribuee(c, d)) throw new ForbiddenException("Cette consultation n'est pas attribuée à votre compte.");
+    if (Number(c.status) !== 1) throw new BadRequestException("Terminez d'abord la consultation avant de modifier son issue.");
+
+    const now = laravelNow();
+    const suffixe = `${consultationId}${Date.now().toString().slice(-4)}`;
+    const motifOrigine = texte(c.motif_consultation) ?? 'Consultation';
+
+    // 1. Vérification et résolution de la cible selon la nouvelle issue choisie
+    const expertise = dto.modeSortie === 'refere-interne' || dto.modeSortie === 'refere-externe';
+    if (expertise && dto.referenceUrgente) {
+      const maintenant = DoctorConsultationsService.maintenantLocal();
+      dto.referenceDate = maintenant.date;
+      dto.referenceHeure = maintenant.heure;
+    }
+
+    let destinataire: Ligne | null = null;
+    let serviceReference: number | null = null;
+    let serviceReferenceNom: string | null = null;
+    let hopitalReference: number | null = null;
+    let hopitalReferenceNom: string | null = null;
+    let referenceDistrict: string | null = null;
+    let referenceHorsDistrict = false;
+    if (expertise) {
+      const moment = this.tele.momentValide(dto.referenceDate, dto.referenceHeure);
+      if (!moment?.heure) throw new BadRequestException('Renseignez la date et l’heure de la prise en charge.');
+      this.verifierDelaiExpertise(moment.date, moment.heure, !!dto.referenceUrgente);
+      const cible = await this.resoudreCible(userId, role, d, infirmier, {
+        externe: dto.modeSortie === 'refere-externe',
+        serviceHospitalId: dto.referenceServiceHospitalId,
+        serviceId: dto.referenceServiceId,
+        hopitalId: dto.referenceHopitalId,
+        medecinId: dto.medecinReferenceId,
+        date: moment.date,
+        heure: moment.heure,
+        quoi: 'télé-expertise',
+        horsDistrict: dto.externeHorsDistrict,
+      });
+      destinataire = cible.medecin;
+      referenceDistrict = cible.district;
+      referenceHorsDistrict = cible.horsDistrict;
+      serviceReference = cible.serviceId;
+      serviceReferenceNom = cible.serviceNom;
+      hopitalReference = cible.hopitalId;
+      hopitalReferenceNom = cible.hopitalNom;
+    }
+
+    let teleMedecin: { id: number; nom: string } | null = null;
+    let teleCible: Awaited<ReturnType<DoctorConsultationsService['resoudreCible']>> | null = null;
+    if (dto.modeSortie === 'teleconsultation') {
+      const moment = this.tele.momentValide(dto.teleDate, dto.teleHeure);
+      if (!moment?.heure) throw new BadRequestException('Renseignez la date et l’heure de la téléconsultation.');
+      const n = new Date();
+      const p2 = (x: number) => String(x).padStart(2, '0');
+      const jour = `${n.getFullYear()}-${p2(n.getMonth() + 1)}-${p2(n.getDate())}`;
+      if (moment.date < jour || (moment.date === jour && moment.heure < `${p2(n.getHours())}:${p2(n.getMinutes())}`)) {
+        throw new BadRequestException('La date et l’heure de la téléconsultation ne peuvent pas être dans le passé.');
+      }
+      if (!dto.telePortee) throw new BadRequestException('Précisez si la téléconsultation est en interne ou en externe.');
+      teleCible = await this.resoudreCible(userId, role, d, infirmier, {
+        externe: dto.telePortee === 'externe',
+        serviceHospitalId: dto.teleServiceHospitalId,
+        serviceId: dto.teleServiceId,
+        hopitalId: dto.teleHopitalId,
+        medecinId: dto.teleMedecinId,
+        date: moment.date,
+        heure: moment.heure,
+        quoi: 'téléconsultation',
+        horsDistrict: dto.externeHorsDistrict,
+      });
+      if (teleCible.medecin) teleMedecin = { id: Number(teleCible.medecin.id), nom: nom(teleCible.medecin.name, teleCible.medecin.prenom) ?? 'Médecin' };
+    }
+
+    let referenceCible: Awaited<ReturnType<DoctorConsultationsService['resoudreCible']>> | null = null;
+    if (dto.modeSortie === 'reference') {
+      if (!dto.referencePortee) throw new BadRequestException('Précisez si la référence est en interne ou en externe.');
+      const maintenant = DoctorConsultationsService.maintenantLocal();
+      referenceCible = await this.resoudreCible(userId, role, d, infirmier, {
+        externe: dto.referencePortee === 'externe',
+        serviceHospitalId: dto.referenceServiceHospitalId,
+        serviceId: dto.referenceServiceId,
+        hopitalId: dto.referenceHopitalId,
+        medecinId: dto.medecinReferenceId,
+        date: maintenant.date,
+        heure: maintenant.heure,
+        quoi: 'référence',
+        horsDistrict: dto.externeHorsDistrict,
+      });
+    }
+
+    // 2. Mise à jour du registre (nouvelle issue + justification)
+    const [registre] = await this.db.query('SELECT id FROM registres WHERE consultation_id = ? ORDER BY id DESC LIMIT 1', [consultationId]);
+    if (registre) {
+      await this.db.query('UPDATE registres SET issue_consultation = ?, issue_consultation_justification = ?, updated_at = ? WHERE id = ?', [
+        dto.modeSortie,
+        dto.justification,
+        now,
+        registre.id,
+      ]);
+    } else {
+      await this.db.query(
+        `INSERT INTO registres (code, type_consultation, consultation_id, issue_consultation, issue_consultation_justification, created_at, updated_at)
+         VALUES (?, 'consultation curative', ?, ?, ?, ?, ?)`,
+        [`RE${suffixe}`, consultationId, dto.modeSortie, dto.justification, now, now],
+      );
+    }
+
+    const auteur = infirmier ? `l’infirmier·ère ${nom(d.name, d.prenom) ?? ''}`.trim() : `Dr ${String(nom(d.name, d.prenom) ?? '').replace(/^dr\.?\s*/i, '')}`;
+    let message = 'Issue mise à jour avec succès.';
+    let consultationSuivante: number | null = null;
+    let referencePatient: { id: number; code: string } | null = null;
+
+    // 3A. Télé-expertise (interne / externe)
+    if (expertise) {
+      let destinationId: number | null = null;
+      if (destinataire) {
+        const [[{ n: nb }]] = await Promise.all([this.db.query('SELECT COUNT(*) AS n FROM consultations WHERE patient_id = ?', [c.patient_id])]);
+        const code = `CONSULT${String(c.code_patient ?? '').slice(2)}${Number(nb) + 1}`;
+        const prestationId = destinataire.prestation_id ?? c.prestation_hospital_id;
+        const [presta] = prestationId ? await this.db.query('SELECT prix FROM prestation_hospitals WHERE id = ?', [prestationId]) : [undefined];
+        const nomDestinataire = nom(destinataire.name, destinataire.prenom) ?? 'médecin';
+        const [ra, rm, rj] = dto.referenceDate!.split('-');
+        const prevu = `${rj}/${rm}/${ra} à ${dto.referenceHeure}`;
+        const delai = dto.referenceUrgente ? 'télé-expertise urgente, réponse en moins de 30 min' : `prévu le ${prevu}`;
+        const externeDirect = dto.modeSortie === 'refere-externe';
+        const [hd] = externeDirect ? await this.db.query('SELECT label FROM hospitals WHERE id = ? LIMIT 1', [c.hospital_id ?? d.hospital_id]) : [undefined];
+        const hopitalAuteur = texte(hd?.label);
+        const motifReference = `${externeDirect ? 'Référé (externe)' : 'Référé'} par ${auteur}${externeDirect && hopitalAuteur ? ` — ${hopitalAuteur}` : ''} (${delai}) : ${dto.justification}`.slice(0, 1000);
+        const hopitalDestination = Number(destinataire.hospital_id ?? c.hospital_id ?? d.hospital_id);
+        const resDestination = await this.db.query(
+          `INSERT INTO consultations (code_consultation, date_consultation, hospital_id, patient_id, infirmier_id, doctor_id, prestation_hospital_id,
+                                      motif_consultation, montant, poids, taille, imc, temperature, tension_arterielle, pouls, saturation_oxygene,
+                                      status, status_inf, created_at, updated_at)
+           VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 0, 1, ?, ?)`,
+          [
+            code,
+            dto.referenceDate,
+            hopitalDestination,
+            c.patient_id,
+            hopitalDestination === Number(c.hospital_id ?? d.hospital_id) ? (c.infirmier_id ?? null) : null,
+            destinataire.id,
+            prestationId ?? null,
+            motifReference,
+            Number(presta?.prix ?? 0),
+            texte(c.poids),
+            texte(c.taille),
+            texte(c.imc),
+            texte(c.temperature),
+            texte(c.tension_arterielle),
+            texte(c.pouls),
+            texte(c.saturation_oxygene),
+            now,
+            now,
+          ],
+        );
+        destinationId = Number(resDestination.insertId);
+        consultationSuivante = destinationId;
+        await this.db.query('INSERT INTO passage_patients (libelle, hospital_id, date, patient_id, created_at, updated_at) VALUES (?, ?, CURDATE(), ?, ?, ?)', [
+          externeDirect ? 'Référence externe' : 'Référence interne',
+          hopitalDestination,
+          c.patient_id,
+          now,
+          now,
+        ]);
+        message = `Télé-expertise demandée au Dr ${nomDestinataire.replace(/^dr\.?\s*/i, '')} pour le ${prevu}.`;
+      } else {
+        const cible =
+          dto.modeSortie === 'refere-interne'
+            ? 'de votre hôpital'
+            : hopitalReferenceNom
+              ? `de ${hopitalReferenceNom}`
+              : referenceHorsDistrict
+                ? 'des hôpitaux hors de votre district'
+                : 'des hôpitaux de votre district';
+        message = `Télé-expertise envoyée à tous les médecins du service ${serviceReferenceNom ?? ''} ${cible}.`.replace(/\s+/g, ' ');
+      }
+
+      await this.db.query(
+        `INSERT INTO fm_references (type, service_id, diffusee, hospital_destination_id, district_origine, hors_district, date_prevue, heure_prevue, urgence, echeance, consultation_origine_id, consultation_destination_id, doctor_origine_id, doctor_destination_id, hospital_id, motif, created_at, updated_at)
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, DATE_ADD(UTC_TIMESTAMP(), INTERVAL ? MINUTE), ?, ?, ?, ?, ?, ?, UTC_TIMESTAMP(), UTC_TIMESTAMP())
+         ON DUPLICATE KEY UPDATE type = VALUES(type), service_id = VALUES(service_id), diffusee = VALUES(diffusee), hospital_destination_id = VALUES(hospital_destination_id),
+                                 district_origine = VALUES(district_origine), hors_district = VALUES(hors_district),
+                                 date_prevue = VALUES(date_prevue), heure_prevue = VALUES(heure_prevue),
+                                 urgence = VALUES(urgence), echeance = VALUES(echeance),
+                                 consultation_destination_id = VALUES(consultation_destination_id),
+                                 doctor_destination_id = VALUES(doctor_destination_id), motif = VALUES(motif), resultat_le = NULL, updated_at = UTC_TIMESTAMP()`,
+        [
+          dto.modeSortie === 'refere-externe' ? 'externe' : 'interne',
+          serviceReference,
+          destinataire ? 0 : 1,
+          destinataire ? Number(destinataire.hospital_id) : hopitalReference,
+          destinataire ? null : referenceDistrict,
+          destinataire ? 0 : referenceHorsDistrict ? 1 : 0,
+          dto.referenceDate ?? null,
+          dto.referenceHeure ?? null,
+          dto.referenceUrgente ? 1 : 0,
+          dto.referenceUrgente ? DoctorConsultationsService.DELAI_URGENTE_MIN : DoctorConsultationsService.DELAI_PROGRAMMEE_H * 60,
+          consultationId,
+          destinationId,
+          infirmier ? null : d.id,
+          destinataire ? destinataire.id : null,
+          c.hospital_id ?? d.hospital_id,
+          dto.justification,
+        ],
+      );
+    }
+
+    // 3B. Téléconsultation (interne / externe)
+    if (dto.modeSortie === 'teleconsultation' && teleCible) {
+      const diffusee = !teleMedecin;
+      const infirmierDemandeur = infirmier ? Number(d.id) : c.infirmier_id ? Number(c.infirmier_id) : null;
+      const [[{ n: nb }]] = await Promise.all([this.db.query('SELECT COUNT(*) AS n FROM consultations WHERE patient_id = ?', [c.patient_id])]);
+      const code = `CONSULT${String(c.code_patient ?? '').slice(2)}${Number(nb) + 1}`;
+      const [presta] = c.prestation_hospital_id ? await this.db.query('SELECT prix FROM prestation_hospitals WHERE id = ?', [c.prestation_hospital_id]) : [undefined];
+      const motif = `Téléconsultation demandée par ${auteur} : ${dto.justification}`.slice(0, 1000);
+      const res = await this.db.query(
+        `INSERT INTO consultations (code_consultation, date_consultation, hospital_id, patient_id, infirmier_id, doctor_id, prestation_hospital_id,
+                                    motif_consultation, montant, poids, taille, imc, temperature, tension_arterielle, pouls, saturation_oxygene,
+                                    orientation_infirmier, call_status, call_channel, desired_date, desired_time, observation_infirmiere,
+                                    status, status_inf, created_at, updated_at)
+         VALUES (?, CURDATE(), ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'teleconsultation', 'pending', ?, ?, ?, ?, 0, 1, ?, ?)`,
+        [
+          code,
+          c.hospital_id ?? d.hospital_id,
+          c.patient_id,
+          diffusee ? null : infirmierDemandeur,
+          diffusee ? null : teleMedecin!.id,
+          c.prestation_hospital_id ?? null,
+          motif,
+          Number(presta?.prix ?? 0),
+          texte(c.poids),
+          texte(c.taille),
+          texte(c.imc),
+          texte(c.temperature),
+          texte(c.tension_arterielle),
+          texte(c.pouls),
+          texte(c.saturation_oxygene),
+          `consultation_${c.id}_${Math.random().toString(36).substring(2, 10)}`,
+          dto.teleDate,
+          dto.teleHeure,
+          dto.justification,
+          now,
+          now,
+        ],
+      );
+      consultationSuivante = Number(res.insertId);
+      await this.db.query('INSERT INTO passage_patients (libelle, hospital_id, date, patient_id, created_at, updated_at) VALUES (?, ?, CURDATE(), ?, ?, ?)', [
+        'Téléconsultation',
+        c.hospital_id ?? d.hospital_id,
+        c.patient_id,
+        now,
+        now,
+      ]);
+      if (!infirmier) {
+        await this.db.query('INSERT IGNORE INTO fm_appels_demandeurs (consultation_id, doctor_id, created_at) VALUES (?, ?, UTC_TIMESTAMP())', [consultationSuivante, d.id]);
+      }
+      const [a, mo, j] = dto.teleDate!.split('-');
+      if (diffusee) {
+        await this.db.query(
+          `INSERT INTO fm_teleconsultations_diffusees (consultation_id, type, service_id, hospital_destination_id, district_origine, hors_district, doctor_origine_id, infirmier_origine_id, created_at)
+           VALUES (?, ?, ?, ?, ?, ?, ?, ?, UTC_TIMESTAMP())`,
+          [
+            consultationSuivante,
+            teleCible.externe ? 'externe' : 'interne',
+            teleCible.serviceId,
+            teleCible.hopitalId,
+            teleCible.district,
+            teleCible.horsDistrict ? 1 : 0,
+            infirmier ? null : d.id,
+            infirmierDemandeur,
+          ],
+        );
+        message = `${DoctorConsultationsService.messageDiffusion('Téléconsultation', teleCible)} Prévue le ${j}/${mo}/${a} à ${dto.teleHeure}.`;
+      } else {
+        message = `Téléconsultation programmée avec ${/^dr\.?\s/i.test(teleMedecin!.nom) ? teleMedecin!.nom : `Dr ${teleMedecin!.nom}`} le ${j}/${mo}/${a} à ${dto.teleHeure}.`;
+      }
+    }
+
+    // 3C. Référence (interne / externe)
+    if (dto.modeSortie === 'reference' && referenceCible) {
+      const m = referenceCible.medecin;
+      const hopitalOrigine = Number(c.hospital_id ?? d.hospital_id);
+      const hopitalDestination = m ? Number(m.hospital_id) : (referenceCible.hopitalId ?? hopitalOrigine);
+      const [presta] = await this.db.query(
+        `SELECT ph.id, ph.prix FROM prestation_hospitals ph
+           JOIN prestation_services ps ON ps.id = ph.prestation_service_id
+           JOIN service_hospitals sh ON sh.id = ph.service_hospital_id
+          WHERE sh.hospital_id = ? AND sh.service_id = ? AND ph.status = 0
+          ORDER BY (ps.libelle LIKE 'Consultation%') DESC, ph.id LIMIT 1`,
+        [hopitalDestination, referenceCible.serviceId],
+      );
+      const [hOrigine] = await this.db.query('SELECT label FROM hospitals WHERE id = ? LIMIT 1', [hopitalOrigine]);
+      const motifReference = `Référé par ${auteur}${referenceCible.externe && hOrigine?.label ? ` — ${hOrigine.label}` : ''} : ${dto.justification ?? motifOrigine}`.slice(0, 1000);
+      const [[{ n: nb }]] = await Promise.all([this.db.query('SELECT COUNT(*) AS n FROM consultations WHERE patient_id = ?', [c.patient_id])]);
+      const code = `CONSULT${String(c.code_patient ?? '').slice(2)}${Number(nb) + 1}`;
+      const res = await this.db.query(
+        `INSERT INTO consultations (code_consultation, date_consultation, hospital_id, patient_id, infirmier_id, doctor_id, prestation_hospital_id,
+                                    motif_consultation, montant, poids, taille, imc, temperature, tension_arterielle, pouls, saturation_oxygene,
+                                    status, status_inf, created_at, updated_at)
+         VALUES (?, CURDATE(), ?, ?, NULL, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 0, 1, ?, ?)`,
+        [
+          code,
+          hopitalDestination,
+          c.patient_id,
+          m ? Number(m.id) : null,
+          m?.prestation_id ?? presta?.id ?? null,
+          motifReference,
+          Number(presta?.prix ?? 0),
+          texte(c.poids),
+          texte(c.taille),
+          texte(c.imc),
+          texte(c.temperature),
+          texte(c.tension_arterielle),
+          texte(c.pouls),
+          texte(c.saturation_oxygene),
+          now,
+          now,
+        ],
+      );
+      const destinationId = Number(res.insertId);
+      consultationSuivante = destinationId;
+      await this.db.query("INSERT INTO passage_patients (libelle, hospital_id, date, patient_id, created_at, updated_at) VALUES ('Référence', ?, CURDATE(), ?, ?, ?)", [
+        hopitalDestination,
+        c.patient_id,
+        now,
+        now,
+      ]);
+      const ref = await this.db.query(
+        `INSERT INTO fm_references_patient (type, consultation_origine_id, consultation_destination_id, service_id, hospital_origine_id, hospital_destination_id,
+                                            district_origine, hors_district, doctor_destination_id, infirmier_origine_id, doctor_origine_id, diffusee, motif, pris_le, created_at)
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, UTC_TIMESTAMP())
+         ON DUPLICATE KEY UPDATE consultation_destination_id = VALUES(consultation_destination_id), type = VALUES(type), service_id = VALUES(service_id),
+                                 hospital_destination_id = VALUES(hospital_destination_id), district_origine = VALUES(district_origine),
+                                 hors_district = VALUES(hors_district), doctor_destination_id = VALUES(doctor_destination_id),
+                                 diffusee = VALUES(diffusee), motif = VALUES(motif), pris_le = VALUES(pris_le)`,
+        [
+          referenceCible.externe ? 'externe' : 'interne',
+          consultationId,
+          destinationId,
+          referenceCible.serviceId,
+          hopitalOrigine,
+          m ? Number(m.hospital_id) : referenceCible.hopitalId,
+          m ? null : referenceCible.district,
+          !m && referenceCible.horsDistrict ? 1 : 0,
+          m ? Number(m.id) : null,
+          infirmier ? Number(d.id) : null,
+          infirmier ? null : Number(d.id),
+          m ? 0 : 1,
+          dto.justification,
+          m ? new Date() : null,
+        ],
+      );
+      const [refLigne] = await this.db.query('SELECT id, code FROM fm_references_patient WHERE consultation_origine_id = ? LIMIT 1', [consultationId]);
+      const refId = Number(refLigne?.id ?? ref.insertId);
+      const jour = DoctorConsultationsService.maintenantLocal().date.replace(/-/g, '');
+      const codeRef = texte(refLigne?.code) ?? `REF-${jour}-${String(refId).padStart(5, '0')}`;
+      if (!refLigne?.code) await this.db.query('UPDATE fm_references_patient SET code = ? WHERE id = ?', [codeRef, refId]);
+      referencePatient = { id: refId, code: codeRef };
+      message = m
+        ? `Patient référé au Dr ${String(nom(m.name, m.prenom) ?? '').replace(/^dr\.?\s*/i, '')} : la fiche de référence est prête.`
+        : `${DoctorConsultationsService.messageDiffusion('Référence', referenceCible)} La fiche de référence est prête.`;
+    }
+
+    return { success: true, message, consultationSuivante, referencePatient };
   }
 }

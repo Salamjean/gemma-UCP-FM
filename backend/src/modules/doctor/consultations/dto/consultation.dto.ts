@@ -370,3 +370,35 @@ export class EnvoiMedecinDto {
   @IsObject({ message: 'Saisie invalide.' })
   valeurs?: Record<string, unknown>;
 }
+
+/** Modification ultérieure de l'issue d'une consultation terminée (télé-expertise, référence ou téléconsultation) */
+export class ModifierIssueDto {
+  @IsIn(['refere-interne', 'refere-externe', 'teleconsultation', 'reference'], {
+    message: 'Choisissez télé-expertise, référence ou téléconsultation.',
+  })
+  modeSortie: 'refere-interne' | 'refere-externe' | 'teleconsultation' | 'reference';
+
+  @Transform(texte)
+  @IsString()
+  @IsNotEmpty({ message: 'Veuillez justifier le transfert du dossier.' })
+  @MaxLength(5000)
+  justification: string;
+
+  @IsOptional() @IsIn(['interne', 'externe']) referencePortee?: 'interne' | 'externe';
+  @Type(() => Number) @IsOptional() @IsInt() medecinReferenceId?: number;
+  @Type(() => Number) @IsOptional() @IsInt() referenceServiceHospitalId?: number;
+  @Type(() => Number) @IsOptional() @IsInt() referenceServiceId?: number;
+  @IsOptional() @IsBoolean() externeHorsDistrict?: boolean;
+  @Type(() => Number) @IsOptional() @IsInt() referenceHopitalId?: number;
+  @IsOptional() @IsBoolean() referenceUrgente?: boolean;
+  @IsOptional() @Matches(/^\d{4}-\d{2}-\d{2}$/, { message: 'Date de la prise en charge invalide.' }) referenceDate?: string;
+  @IsOptional() @Matches(/^([01]\d|2[0-3]):[0-5]\d$/, { message: 'Heure de la prise en charge invalide.' }) referenceHeure?: string;
+
+  @IsOptional() @IsIn(['interne', 'externe']) telePortee?: 'interne' | 'externe';
+  @Type(() => Number) @IsOptional() @IsInt() teleServiceHospitalId?: number;
+  @Type(() => Number) @IsOptional() @IsInt() teleServiceId?: number;
+  @Type(() => Number) @IsOptional() @IsInt() teleHopitalId?: number;
+  @Type(() => Number) @IsOptional() @IsInt() teleMedecinId?: number;
+  @IsOptional() @Matches(/^\d{4}-\d{2}-\d{2}$/, { message: 'Date de la téléconsultation invalide.' }) teleDate?: string;
+  @IsOptional() @Matches(/^([01]\d|2[0-3]):[0-5]\d$/, { message: 'Heure de la téléconsultation invalide.' }) teleHeure?: string;
+}

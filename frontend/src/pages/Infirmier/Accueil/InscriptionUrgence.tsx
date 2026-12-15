@@ -6,7 +6,7 @@ import { alerte, messageErreur } from '../../../services/alertes';
 import { apiAgent, type EspaceAgent } from '../../../services/api';
 import c from '../../../styles/espace.module.css';
 import type { OptionsAccueilInfirmier } from '../../../types';
-import { ouvrirConsultation } from './InscrirePatient';
+import { calculerAgeDepuisDate, calculerDateDepuisAge, ouvrirConsultation, type UniteAge } from './InscrirePatient';
 import s from './Accueil.module.css';
 
 /** Valeurs par défaut des champs obligatoires non demandés en urgence (modifiables ensuite dans la fiche du patient) */
@@ -36,6 +36,7 @@ export default function InscriptionUrgence({ espace = 'infirmier' }: { espace?: 
   const [genre, setGenre] = useState<'masculin' | 'feminin' | ''>('');
   const [dateNaissance, setDateNaissance] = useState('');
   const [age, setAge] = useState('');
+  const [uniteAge, setUniteAge] = useState<UniteAge>('ans');
   const [telephone, setTelephone] = useState('');
   const [numCmu, setNumCmu] = useState('');
 
@@ -46,21 +47,20 @@ export default function InscriptionUrgence({ espace = 'infirmier' }: { espace?: 
       .catch((e) => alerte.echec(`Impossible de charger le formulaire : ${messageErreur(e)}`));
   }, []);
 
-  const anneeCourante = new Date().getFullYear();
-  /** Âge → date de naissance au 1er janvier (comme l'inscription complète) */
   const saisirAge = (v: string) => {
     const a = v.replace(/\D/g, '').slice(0, 3);
     setAge(a);
-    setDateNaissance(a === '' || Number(a) > 130 ? '' : `${anneeCourante - Number(a)}-01-01`);
+    setDateNaissance(calculerDateDepuisAge(a, uniteAge));
+  };
+  const changerUniteAge = (u: UniteAge) => {
+    setUniteAge(u);
+    if (age !== '') setDateNaissance(calculerDateDepuisAge(age, u));
   };
   const saisirDate = (v: string) => {
     setDateNaissance(v);
-    if (!v) return setAge('');
-    const n = new Date(`${v}T00:00:00`);
-    const auj = new Date();
-    let a = auj.getFullYear() - n.getFullYear();
-    if (auj.getMonth() < n.getMonth() || (auj.getMonth() === n.getMonth() && auj.getDate() < n.getDate())) a--;
-    setAge(a >= 0 ? String(a) : '');
+    const res = calculerAgeDepuisDate(v);
+    setAge(res.age);
+    setUniteAge(res.unite);
   };
   const formatPvvih = (v: string, precedent: string) => {
     const brut = v.toUpperCase().replace(/[^A-Z0-9]/g, '');
@@ -227,9 +227,13 @@ export default function InscriptionUrgence({ espace = 'infirmier' }: { espace?: 
                 </label>
                 <div className={s.dateAge}>
                   <input id="u-naissance" type="date" max={new Date().toISOString().slice(0, 10)} value={dateNaissance} onChange={(e) => saisirDate(e.target.value)} />
-                  <span className={s.age} title="Âge si la date de naissance est inconnue : la date sera le 1er janvier de l'année calculée">
+                  <span className={s.age} title="Âge si la date de naissance est inconnue (en ans, mois ou jours)">
                     <input inputMode="numeric" placeholder="Âge" value={age} onChange={(e) => saisirAge(e.target.value)} aria-label="Âge du patient (si la date de naissance est inconnue)" />
-                    <small>ans</small>
+                    <select value={uniteAge} onChange={(e) => changerUniteAge(e.target.value as UniteAge)} aria-label="Unité de l'âge">
+                      <option value="ans">ans</option>
+                      <option value="mois">mois</option>
+                      <option value="jours">jours</option>
+                    </select>
                   </span>
                 </div>
               </div>

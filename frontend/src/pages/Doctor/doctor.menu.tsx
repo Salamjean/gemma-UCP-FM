@@ -23,8 +23,16 @@ import { Telemedecine } from './Telemedecine';
 import { ProgrammerTelemedecineMedecin } from './Telemedecine/Programmer';
 import { DocumentExpertiseMedecin, ResultatExpertiseMedecin, ResultatsExpertiseMedecin } from './ResultatsExpertise';
 
-/** Badge du menu : télémédecines en attente */
-const compterTelemedecines = () => api.doctor.telemedecines('en-attente').then((d) => d.compteurs.enAttente);
+/** Badge du menu : télémédecines attribuées + demandes externes / diffusées au service en attente de prise en charge */
+const compterTelemedecines = async () => {
+  const [directes, teleDispo, expDispo, refDispo] = await Promise.all([
+    api.doctor.telemedecines('en-attente').then((d) => d.compteurs.enAttente).catch(() => 0),
+    api.doctor.teleconsultationsDisponibles().then((l) => l.length).catch(() => 0),
+    api.doctor.referes.disponibles().then((l) => l.length).catch(() => 0),
+    api.doctor.referencesDisponibles().then((l) => l.length).catch(() => 0),
+  ]);
+  return directes + teleDispo + expDispo + refDispo;
+};
 /** Badge du menu : résultats d'expertise reçus non lus */
 const compterResultats = () => api.doctor.resultatsExpertise.nonLus().then((r) => r.nonLus);
 

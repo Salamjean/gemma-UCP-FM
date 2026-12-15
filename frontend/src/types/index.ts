@@ -1436,7 +1436,7 @@ export interface InterventionDossier {
   issue: string | null;
   constantes: Record<'tension' | 'temperature' | 'poids' | 'pouls' | 'saturation' | 'glycemie' | 'taille' | 'imc', string | null>;
   ordonnances: { type: string; reference: string | null; medicaments: { nom: string; posologie: string | null; quantite: string | null; duree: string | null }[] }[];
-  documents: { examen: boolean; arret: boolean; hospitalisation: boolean };
+  documents: { examen: boolean; arret: boolean; hospitalisation: boolean; nbFichiers?: number };
   antecedents: { hta: string | null; alcool: string | null; tabac: string | null; drepanocytose: string | null; traitementsAnterieurs: string | null } | null;
 }
 
@@ -1766,6 +1766,8 @@ export interface DoctorConsultationFormulaire {
   /** urgente : consultation (synchrone) ; programmée : pas de consultation, l'expert joint directement son résultat */
   expertiseRecue: { origineId: number; resultatEnvoye: boolean; urgente: boolean; avecConsultation: boolean } | null;
   lecture: boolean;
+  /** Consultation terminée appartenant à l'agent : l'issue peut être modifiée pour transférer le dossier */
+  peutModifierIssue?: boolean;
   suite: SuiteConsultation | null;
   /** Formulaire à afficher (d'après la prestation) : consultation prénatale (CPN), postnatale ou curative */
   type: 'prenatale' | 'postnatale' | 'accouchement' | 'curative';

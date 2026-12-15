@@ -113,10 +113,11 @@ export default function AgentForm({ type, options, fiche, boutonTexte, envoi, on
   const joursRapides = (liste: number[]) => setJours(Object.fromEntries(liste.map((j) => [j, jours[j] ?? HEURE_DEFAUT])));
 
   // --- Erreurs (affichées après un essai d'enregistrement) ---
+  const contactFacultatif = compteService || !!fiche?.matricule?.startsWith('SRV');
   const erreurs = {
     nom: !compteService && nom.trim().length < 3,
     matricule: !edition && !compteService && !/^[A-Za-z0-9-]{1,30}$/.test(matricule.trim()),
-    contact: !/^[0-9]{10}$/.test(contact),
+    contact: contactFacultatif ? contact !== '' && !/^[0-9]{10}$/.test(contact) : !/^[0-9]{10}$/.test(contact),
     adresse: adresse.trim() !== '' && adresse.trim().length < 3,
     service: (estDocteur || (compteService && type === 'regulateur')) && !service,
     actes: estDocteur && actes.length === 0,
@@ -180,7 +181,7 @@ export default function AgentForm({ type, options, fiche, boutonTexte, envoi, on
 
     const f = new FormData();
     f.set('name', compteService ? (libelleService ?? '') : nom.trim());
-    f.set('contact', contact);
+    if (contact) f.set('contact', contact);
     if (adresse.trim()) f.set('address', adresse.trim());
     // Admin DMHP : nouvel email envoyé seulement s'il a changé
     if (edition && emailModifiable && email.trim() !== (fiche?.email ?? '')) f.set('email', email.trim());
@@ -335,7 +336,9 @@ export default function AgentForm({ type, options, fiche, boutonTexte, envoi, on
               </>
             )}
             <div className={`${styles.champ} ${compteService ? styles.large : ''} ${invalide('contact') ? styles.invalide : ''}`}>
-              <label htmlFor="contact">Contact <span className={styles.requis}>*</span></label>
+              <label htmlFor="contact">
+                Contact {contactFacultatif ? <span className={styles.facultatif}>(facultatif)</span> : <span className={styles.requis}>*</span>}
+              </label>
               <input id="contact" inputMode="numeric" maxLength={10} placeholder="0700000000" value={contact} onChange={(e) => setContact(e.target.value.replace(/\D/g, '').slice(0, 10))} />
             </div>
             <div className={`${styles.champ} ${styles.large} ${invalide('adresse') ? styles.invalide : ''}`}>

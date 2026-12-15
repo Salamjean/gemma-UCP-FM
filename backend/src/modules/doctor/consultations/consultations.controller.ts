@@ -12,7 +12,7 @@ import { Roles } from '../../auth/roles.decorator';
 import { RolesGuard } from '../../auth/roles.guard';
 import { DoctorConsultationsService } from './consultations.service';
 import { ProgrammationTelemedecineDto, ProgrammationTelemedecineService } from './programmation.service';
-import { ConsultationCurativeDto } from './dto/consultation.dto';
+import { ConsultationCurativeDto, ModifierIssueDto } from './dto/consultation.dto';
 
 type Req_ = Request & { user: JwtPayload };
 
@@ -247,6 +247,12 @@ export class DoctorConsultationsController {
   @Delete('consultations/:id/references/:docId')
   supprimerReference(@Req() req: Req_, @Param('id', ParseIntPipe) id: number, @Param('docId') docId: string) {
     return this.service.supprimerReference(req.user.sub, id, docId);
+  }
+
+  /** POST /api/doctor/consultations/:id/issue → modifier l'issue d'une consultation terminée pour transférer le dossier */
+  @Post('consultations/:id/issue')
+  modifierIssue(@Req() req: Req_, @Param('id', ParseIntPipe) id: number, @Body() dto: ModifierIssueDto) {
+    return this.service.modifierIssue(req.user.sub, id, dto);
   }
 
   /** GET /api/doctor/consultations/:id → formulaire (ou fiche en lecture si terminée) */

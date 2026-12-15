@@ -174,6 +174,7 @@ export class PersonnelSanteService {
       throw new BadRequestException('Le nom doit contenir au moins 3 caractères.');
     }
     if (!dto.compteService && !dto.matricule) throw new BadRequestException('Le matricule est obligatoire.');
+    if (!dto.compteService && !dto.contact) throw new BadRequestException('Le contact doit contenir exactement 10 chiffres.');
     if (!dto.password) throw new BadRequestException('Le mot de passe est obligatoire.');
     if (dto.password !== dto.passwordConfirmation) throw new BadRequestException('Les mots de passe ne correspondent pas.');
     await this.verifierChampsMetier(hospitalId, type, dto);
@@ -229,7 +230,7 @@ export class PersonnelSanteService {
               type === 'sage-femme' ? 1 : specialiste ? (dto.gyneco ? 1 : 0) : null,
               dto.service,
               matricule,
-              dto.contact,
+              dto.contact ?? null,
               dto.address ?? null,
               imgUrl,
               now,
@@ -242,7 +243,7 @@ export class PersonnelSanteService {
           const r = await m.query(
             `INSERT INTO fm_regulateurs (user_id, hospital_id, matricule, contact, address, img_url, status, \`delete\`, created_at, updated_at)
              VALUES (?, ?, ?, ?, ?, ?, 0, 0, ?, ?)`,
-            [nouvelUserId, hospitalId, matricule, dto.contact, dto.address ?? null, imgUrl, now, now],
+            [nouvelUserId, hospitalId, matricule, dto.contact ?? null, dto.address ?? null, imgUrl, now, now],
           );
           agentId = Number(r.insertId);
         } else {
@@ -250,7 +251,7 @@ export class PersonnelSanteService {
           const r = await m.query(
             `INSERT INTO infirmiers (service_hospital_id, matricule, user_id, hospital_id, contact, address, img_url, status, \`delete\`, created_at, updated_at)
              VALUES (?, ?, ?, ?, ?, ?, ?, 0, 0, ?, ?)`,
-            [services[0], matricule, nouvelUserId, hospitalId, dto.contact, dto.address ?? null, imgUrl, now, now],
+            [services[0], matricule, nouvelUserId, hospitalId, dto.contact ?? null, dto.address ?? null, imgUrl, now, now],
           );
           agentId = Number(r.insertId);
           await this.enregistrerServicesInfirmier(m, agentId, services, now);
@@ -275,7 +276,9 @@ export class PersonnelSanteService {
   async modifier(userId: number, type: TypeAgent, id: number, dto: AgentDto, image?: Express.Multer.File, parAdmin = false) {
     const a = await this.agentDeLHopital(userId, type, id);
     const c = CONFIG[type];
+    const estService = String(a.matricule ?? '').startsWith('SRV');
     if (!dto.name || dto.name.length < 3) throw new BadRequestException('Le nom doit contenir au moins 3 caractères.');
+    if (!estService && !dto.contact) throw new BadRequestException('Le contact doit contenir exactement 10 chiffres.');
     if (dto.password && dto.password !== dto.passwordConfirmation) throw new BadRequestException('Les mots de passe ne correspondent pas.');
     // Email de connexion : modifiable seulement par l'admin DMHP (le compte de l'hôpital ne peut pas le changer)
     const nouvelEmail = dto.email?.trim().toLowerCase();
@@ -306,7 +309,7 @@ export class PersonnelSanteService {
           `UPDATE doctors SET contact = ?, address = ?, service_hospital_id = ?, type_name = ?, type_doctor_id = ?, gyneco = ?,
                   img_url = COALESCE(?, img_url), updated_at = ? WHERE id = ?`,
           [
-            dto.contact,
+            dto.contact ?? null,
             dto.address ?? null,
             dto.service,
             type === 'medecin' ? dto.typeName : a.type_name ?? null,
@@ -321,7 +324,7 @@ export class PersonnelSanteService {
         await this.enregistrerActes(m, id, dto.actes ?? [], now);
       } else if (c.table === 'fm_regulateurs') {
         await m.query('UPDATE fm_regulateurs SET contact = ?, address = ?, img_url = COALESCE(?, img_url), updated_at = ? WHERE id = ?', [
-          dto.contact,
+          dto.contact ?? null,
           dto.address ?? null,
           imgUrl,
           now,
@@ -330,7 +333,7 @@ export class PersonnelSanteService {
       } else {
         const services = [...new Set(dto.services ?? [])];
         await m.query('UPDATE infirmiers SET contact = ?, address = ?, service_hospital_id = ?, img_url = COALESCE(?, img_url), updated_at = ? WHERE id = ?', [
-          dto.contact,
+          dto.contact ?? null,
           dto.address ?? null,
           services[0],
           imgUrl,

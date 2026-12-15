@@ -1,5 +1,7 @@
-import { Body, Controller, Get, Param, ParseIntPipe, Post, Put, Query, Req, Res, UseGuards } from '@nestjs/common';
+import { Body, Controller, Get, Param, ParseIntPipe, Post, Put, Query, Req, Res, UploadedFiles, UseGuards, UseInterceptors } from '@nestjs/common';
+import { FilesInterceptor } from '@nestjs/platform-express';
 import type { Request, Response } from 'express';
+import { DOCUMENT_MAX_SIZE, DOCUMENTS_MAX_PAR_ENVOI } from '../../../common/documents-prives';
 import type { JwtPayload } from '../../auth/auth.service';
 import { JwtAuthGuard } from '../../auth/jwt-auth.guard';
 import { Roles } from '../../auth/roles.decorator';
@@ -8,6 +10,7 @@ import { contexteAudit } from '../../../common/audit/audit.service';
 import { InfirmierAccueilService } from './accueil.service';
 import { InfirmierDossierService } from './dossier.service';
 import { AffectationDto, InscriptionPatientDto, MiseAJourPatientDto } from './dto/accueil.dto';
+import { CompleterPrescriptionsDto, ModifierBilanDto } from './dto/completer-prescriptions.dto';
 import { InfirmierPatientsService, RecherchePatientParams } from './patients.service';
 
 @Controller('infirmier/patients')
@@ -54,6 +57,41 @@ export class InfirmierPatientsController {
     res.setHeader('Content-Type', doc.type || 'application/octet-stream');
     res.setHeader('Content-Disposition', `${apercu === '1' ? 'inline' : 'attachment'}; filename="${encodeURIComponent(doc.nom)}"`);
     res.send(contenu);
+  }
+
+  /** POST /api/infirmier/patients/:id/parcours/:consultationId/prescriptions → compléter ordonnance / examens / arrêt */
+  @Post(':id/parcours/:consultationId/prescriptions')
+  completerPrescriptions(
+    @Req() req: Request & { user: JwtPayload },
+    @Param('id', ParseIntPipe) id: number,
+    @Param('consultationId', ParseIntPipe) consultationId: number,
+    @Body() dto: CompleterPrescriptionsDto,
+  ) {
+    return this.dossiers.completerPrescriptions(req.user.sub, id, consultationId, dto);
+  }
+
+  /** POST /api/infirmier/patients/:id/parcours/:consultationId/fichiers → ajouter des fichiers joints */
+  @Post(':id/parcours/:consultationId/fichiers')
+  @UseInterceptors(FilesInterceptor('fichiers', DOCUMENTS_MAX_PAR_ENVOI, { limits: { fileSize: DOCUMENT_MAX_SIZE } }))
+  ajouterFichiersParcours(
+    @Req() req: Request & { user: JwtPayload },
+    @Param('id', ParseIntPipe) id: number,
+    @Param('consultationId', ParseIntPipe) consultationId: number,
+    @UploadedFiles() fichiers: Express.Multer.File[],
+    @Body('libelles') libelles: string | string[],
+  ) {
+    return this.dossiers.ajouterFichiersParcours(req.user.sub, id, consultationId, fichiers ?? [], Array.isArray(libelles) ? libelles : libelles ? [libelles] : []);
+  }
+
+  /** PUT /api/infirmier/patients/:id/parcours/:consultationId/bilan → modifier motif, examen physique et diagnostic */
+  @Put(':id/parcours/:consultationId/bilan')
+  modifierBilan(
+    @Req() req: Request & { user: JwtPayload },
+    @Param('id', ParseIntPipe) id: number,
+    @Param('consultationId', ParseIntPipe) consultationId: number,
+    @Body() dto: ModifierBilanDto,
+  ) {
+    return this.dossiers.modifierBilan(req.user.sub, id, consultationId, dto);
   }
 
   /** GET /api/infirmier/patients/:id/dossier → dossier médical complet (page dédiée) */

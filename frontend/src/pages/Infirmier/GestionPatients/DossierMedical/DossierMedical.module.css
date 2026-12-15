@@ -305,6 +305,149 @@
   color: var(--dash-blue);
 }
 
+.carteEntete {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+
+.boutonCompleter {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  height: 28px;
+  padding: 0 10px;
+  border: 1px solid #bcd6f5;
+  border-radius: 8px;
+  background: #ffffff;
+  color: #1f6fc6;
+  font-size: 0.76rem;
+  font-weight: 600;
+  cursor: pointer;
+  white-space: nowrap;
+  transition: background 0.15s, color 0.15s, border-color 0.15s;
+}
+
+.boutonCompleter:hover {
+  background: #1f6fc6;
+  border-color: #1f6fc6;
+  color: #ffffff;
+}
+
+.bilanEnteteChamp {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+
+.boutonChampEdit {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  padding: 2px 7px;
+  border: none;
+  border-radius: 6px;
+  background: transparent;
+  color: #1f6fc6;
+  font-size: 0.7rem;
+  font-weight: 600;
+  text-transform: none;
+  letter-spacing: 0;
+  cursor: pointer;
+  transition: background 0.15s;
+}
+
+.boutonChampEdit:hover {
+  background: #eaf3fe;
+}
+
+.bilanForm {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+
+.bilanChamp {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+
+.bilanChamp span {
+  font-size: 0.72rem;
+  font-weight: 600;
+  text-transform: uppercase;
+  letter-spacing: 0.04em;
+  color: var(--dash-muted);
+}
+
+.bilanChamp textarea {
+  width: 100%;
+  padding: 8px 10px;
+  border: 1px solid #d9e2f0;
+  border-radius: 8px;
+  background: #ffffff;
+  font: inherit;
+  font-size: 0.83rem;
+  color: var(--dash-text);
+  resize: vertical;
+  outline: none;
+}
+
+.bilanChamp textarea:focus {
+  border-color: var(--dash-blue);
+  box-shadow: 0 0 0 3px rgba(31, 111, 198, 0.12);
+}
+
+.bilanActions {
+  display: flex;
+  justify-content: flex-end;
+  gap: 8px;
+  margin-top: 2px;
+}
+
+.boutonAnnuler,
+.boutonValider {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  height: 32px;
+  padding: 0 12px;
+  border-radius: 8px;
+  font-size: 0.78rem;
+  font-weight: 600;
+  cursor: pointer;
+}
+
+.boutonAnnuler {
+  border: 1px solid #d9e2f0;
+  background: #ffffff;
+  color: var(--dash-muted);
+}
+
+.boutonAnnuler:hover:not(:disabled) {
+  color: var(--dash-text);
+  background: #eef1f7;
+}
+
+.boutonValider {
+  border: none;
+  background: #1f6fc6;
+  color: #ffffff;
+}
+
+.boutonValider:hover:not(:disabled) {
+  background: #185aa3;
+}
+
+.boutonAnnuler:disabled,
+.boutonValider:disabled {
+  opacity: 0.6;
+  cursor: wait;
+}
+
 .constantes {
   display: grid;
   grid-template-columns: 1fr 1fr;

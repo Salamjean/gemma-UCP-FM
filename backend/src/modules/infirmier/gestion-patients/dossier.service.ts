@@ -1,7 +1,9 @@
-import { Injectable, NotFoundException } from '@nestjs/common';
+import { BadRequestException, Injectable, NotFoundException } from '@nestjs/common';
 import { InjectDataSource } from '@nestjs/typeorm';
 import { DataSource } from 'typeorm';
-import { lireDocument } from '../../../common/documents-prives';
+import { ajouterDocuments, lireDocument } from '../../../common/documents-prives';
+import { laravelNow } from '../../../common/laravel';
+import { CompleterPrescriptionsDto, ModifierBilanDto } from './dto/completer-prescriptions.dto';
 
 type Ligne = Record<string, unknown>;
 const nom = (n: unknown, p: unknown) => `${(n as string) ?? ''} ${(p as string) ?? ''}`.trim() || null;
@@ -96,6 +98,13 @@ export class InfirmierDossierService {
           [ids],
         )
       : [];
+    const fichiersComptes: Ligne[] = ids.length
+      ? await this.db.query(
+          `SELECT consultation_id, COUNT(*) AS n FROM fm_documents_references WHERE consultation_id IN (?) GROUP BY consultation_id`,
+          [ids],
+        )
+      : [];
+    const nbFichiersParCons = new Map(fichiersComptes.map((r) => [Number(r.consultation_id), Number(r.n)]));
 
     return {
       patient: {
@@ -163,6 +172,7 @@ export class InfirmierDossierService {
             examen: Number(c.nb_examens) > 0,
             arret: Number(c.nb_arrets) > 0,
             hospitalisation: Number(c.nb_hosp) > 0,
+            nbFichiers: nbFichiersParCons.get(Number(c.id)) ?? 0,
           },
           antecedents:
             c.hta !== null || c.alcool !== null || c.tabac !== null || c.drepanocytaire !== null || c.traitement_medicamenteux_anterieur
@@ -576,5 +586,182 @@ export class InfirmierDossierService {
     const lu = await lireDocument(this.db, Number(meta.consultation_id), docId);
     if (!lu) throw new NotFoundException('Fichier introuvable sur le serveur.');
     return lu;
+  }
+
+  /** Médicament saisi librement : réutilise l'existant dans `drugs` ou le crée */
+  private async medicamentSaisi(nomMed: string, unite?: string): Promise<number> {
+    const libelle = nomMed.trim().replace(/\s+/g, ' ');
+    const [existant] = await this.db.query('SELECT id FROM drugs WHERE LOWER(TRIM(name)) = LOWER(?) ORDER BY id LIMIT 1', [libelle]);
+    if (existant) return Number(existant.id);
+    const now = laravelNow();
+    const code = `SAISIE-${Date.now().toString(36).toUpperCase()}${Math.floor(Math.random() * 1296).toString(36).toUpperCase()}`;
+    const res = await this.db.query('INSERT INTO drugs (code, name, unite, created_at, updated_at) VALUES (?, ?, ?, ?, ?)', [
+      code,
+      libelle,
+      (unite || 'UNITE').toUpperCase(),
+      now,
+      now,
+    ]);
+    return Number(res.insertId);
+  }
+
+  /** Complète les prescriptions (ordonnance, bulletin d'examens, arrêt de travail) d'une consultation depuis le dossier médical */
+  async completerPrescriptions(
+    userId: number,
+    patientId: number,
+    consultationId: number,
+    dto: CompleterPrescriptionsDto,
+    role: 'infirmier' | 'doctor' = 'infirmier',
+  ) {
+    await this.agent(userId, role);
+    const [c] = await this.db.query('SELECT id FROM consultations WHERE id = ? AND patient_id = ? AND deleted_at IS NULL LIMIT 1', [consultationId, patientId]);
+    if (!c) throw new NotFoundException('Intervention introuvable.');
+
+    const medicaments = (dto.medicaments ?? []).filter((m) => m.drugId || m.nom?.trim());
+    const examens = (dto.examens ?? []).map((e) => e.trim()).filter(Boolean);
+    const arret = dto.arret;
+
+    if (!medicaments.length && !examens.length && !arret) {
+      throw new BadRequestException('Ajoutez au moins une prescription (ordonnance, examen ou arrêt de travail).');
+    }
+
+    if (medicaments.length) {
+      const ids = [...new Set(medicaments.filter((m) => m.drugId).map((m) => Number(m.drugId)))];
+      if (ids.length) {
+        const trouves: Ligne[] = await this.db.query('SELECT id FROM drugs WHERE id IN (?)', [ids]);
+        if (trouves.length !== ids.length) throw new BadRequestException("Un des médicaments de l'ordonnance est introuvable.");
+      }
+    }
+    if (arret && arret.dateFin < arret.dateDebut) {
+      throw new BadRequestException("La date de fin de l'arrêt de travail doit être après la date de début.");
+    }
+
+    const now = laravelNow();
+    const aujourdhui = now.slice(0, 10);
+    const suffixe = `${consultationId}${Date.now().toString().slice(-4)}`;
+    const ajoutes: string[] = [];
+
+    if (medicaments.length) {
+      const res = await this.db.query(
+        `INSERT INTO ordonnances (reference, type, consultation_id, status, date, created_at, updated_at) VALUES (?, 'externe', ?, 1, ?, ?, ?)`,
+        [`ORD${suffixe}`, consultationId, aujourdhui, now, now],
+      );
+      const ordonnanceId = Number(res.insertId);
+      for (const m of medicaments) {
+        const drugId = m.drugId ? Number(m.drugId) : await this.medicamentSaisi(m.nom!, m.unite);
+        await this.db.query(
+          `INSERT INTO prescriptions (ordonnance_id, drug_id, quantity, dosage, route_administration, duration, health_dietetic_advice, created_at, updated_at)
+           VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+          [ordonnanceId, drugId, m.quantite ?? 1, m.posologie ?? null, m.voie ?? null, m.duree ?? null, m.conseil ?? null, now, now],
+        );
+      }
+      ajoutes.push('ordonnance');
+    }
+
+    if (examens.length) {
+      const [existant] = await this.db.query('SELECT id FROM bulletin_examens WHERE consultation_id = ? ORDER BY id DESC LIMIT 1', [consultationId]);
+      let bulletinId: number;
+      if (existant) {
+        bulletinId = Number(existant.id);
+      } else {
+        const res = await this.db.query('INSERT INTO bulletin_examens (code_bulletin, consultation_id, created_at, updated_at) VALUES (?, ?, ?, ?)', [
+          `BE${suffixe}`,
+          consultationId,
+          now,
+          now,
+        ]);
+        bulletinId = Number(res.insertId);
+      }
+      for (const nature of examens) {
+        await this.db.query('INSERT INTO examens (code_examen, bulletin_examen_id, nature_examen, created_at, updated_at) VALUES (?, ?, ?, ?, ?)', [
+          `EX${suffixe}`,
+          bulletinId,
+          nature,
+          now,
+          now,
+        ]);
+      }
+      ajoutes.push("bulletin d'examens");
+    }
+
+    if (arret) {
+      const [existant] = await this.db.query('SELECT id FROM arret_travails WHERE consultation_id = ? LIMIT 1', [consultationId]);
+      if (existant) throw new BadRequestException('Un arrêt de travail existe déjà pour cette consultation.');
+      await this.db.query(
+        'INSERT INTO arret_travails (code, consultation_id, date_debut, date_fin, nb_jour, created_at, updated_at) VALUES (?, ?, ?, ?, ?, ?, ?)',
+        [`ART${suffixe}`, consultationId, arret.dateDebut, arret.dateFin, arret.nbJour, now, now],
+      );
+      ajoutes.push('arrêt de travail');
+    }
+
+    return {
+      success: true,
+      message: `Enregistré avec succès (${ajoutes.join(', ')}).`,
+    };
+  }
+
+  /** Ajoute des fichiers joints à une consultation depuis le dossier médical */
+  async ajouterFichiersParcours(
+    userId: number,
+    patientId: number,
+    consultationId: number,
+    fichiers: Express.Multer.File[],
+    libelles: string[],
+    role: 'infirmier' | 'doctor' = 'infirmier',
+  ) {
+    await this.agent(userId, role);
+    const [c] = await this.db.query('SELECT id FROM consultations WHERE id = ? AND patient_id = ? AND deleted_at IS NULL LIMIT 1', [consultationId, patientId]);
+    if (!c) throw new NotFoundException('Intervention introuvable.');
+    const n = await ajouterDocuments(this.db, consultationId, fichiers, libelles, userId, 'demande');
+    return {
+      success: true,
+      message: `${n} document${n > 1 ? 's' : ''} ajouté${n > 1 ? 's' : ''} au dossier de cette consultation.`,
+    };
+  }
+
+  /** Modifie le motif, l'examen physique et le diagnostic retenu d'une consultation depuis le dossier médical */
+  async modifierBilan(
+    userId: number,
+    patientId: number,
+    consultationId: number,
+    dto: ModifierBilanDto,
+    role: 'infirmier' | 'doctor' = 'infirmier',
+  ) {
+    await this.agent(userId, role);
+    const [c] = await this.db.query('SELECT id FROM consultations WHERE id = ? AND patient_id = ? AND deleted_at IS NULL LIMIT 1', [consultationId, patientId]);
+    if (!c) throw new NotFoundException('Intervention introuvable.');
+
+    const now = laravelNow();
+    const motif = dto.motif.trim();
+    const examenPhysique = dto.examenPhysique?.trim() || null;
+    const diagnostic = dto.diagnostic?.trim() || null;
+
+    await this.db.query('UPDATE consultations SET motif_consultation = ?, updated_at = ? WHERE id = ?', [motif, now, consultationId]);
+
+    let [registre] = await this.db.query('SELECT id FROM registres WHERE consultation_id = ? ORDER BY id DESC LIMIT 1', [consultationId]);
+    if (!registre) {
+      const suffixe = `${consultationId}${Date.now().toString().slice(-4)}`;
+      const res = await this.db.query(
+        `INSERT INTO registres (code, type_consultation, consultation_id, issue_consultation, issue_consultation_justification, created_at, updated_at)
+         VALUES (?, 'consultation curative', ?, NULL, NULL, ?, ?)`,
+        [`RE${suffixe}`, consultationId, now, now],
+      );
+      registre = { id: Number(res.insertId) };
+    }
+
+    const [curative] = await this.db.query('SELECT id FROM registre_consultation_curatives WHERE registre_id = ? ORDER BY id DESC LIMIT 1', [registre.id]);
+    if (curative) {
+      await this.db.query(
+        'UPDATE registre_consultation_curatives SET motif_consultation = ?, examen_physique = ?, diagnostic_retenu = ?, updated_at = ? WHERE id = ?',
+        [motif, examenPhysique, diagnostic, now, curative.id],
+      );
+    } else {
+      await this.db.query(
+        'INSERT INTO registre_consultation_curatives (registre_id, motif_consultation, examen_physique, diagnostic_retenu, created_at, updated_at) VALUES (?, ?, ?, ?, ?, ?)',
+        [registre.id, motif, examenPhysique, diagnostic, now, now],
+      );
+    }
+
+    return { success: true, message: 'Bilan médical mis à jour avec succès.' };
   }
 }
