@@ -97,6 +97,11 @@ export class InscriptionPatientDto {
   @Matches(/^[0-9]{10}$/, { message: 'Le téléphone doit contenir exactement 10 chiffres.' })
   telephone: string;
 
+  /** Numéro partagé (ex. numéro d'un parent déjà enregistré pour un enfant) : autorise un numéro existant */
+  @IsOptional()
+  @IsBoolean()
+  telephonePartage?: boolean;
+
   @IsOptional()
   @Transform(texte)
   @Matches(/^[0-9]{10}$/, { message: 'Le 2e contact doit contenir exactement 10 chiffres.' })

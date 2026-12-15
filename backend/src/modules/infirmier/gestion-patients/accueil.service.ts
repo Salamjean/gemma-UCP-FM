@@ -275,9 +275,11 @@ export class InfirmierAccueilService {
     const auteur = role === 'doctor' ? 'le médecin' : "l'infirmier";
     // Inscription d'urgence : plus d'affectation obligatoire — la consultation est ouverte ensuite par « Consulter »
 
-    // Unicités de Laravel : téléphone, 2e contact, n° de pièce (patients), email (users)
-    const [telPris] = await this.db.query('SELECT id FROM patients WHERE telephone = ? OR contact2 = ? LIMIT 1', [dto.telephone, dto.telephone]);
-    if (telPris) throw new ConflictException('Ce numéro de téléphone est déjà utilisé par un autre patient.');
+    // Unicités de Laravel : téléphone (sauf numéro partagé d'un parent), 2e contact, n° de pièce (patients), email (users)
+    if (!dto.telephonePartage) {
+      const [telPris] = await this.db.query('SELECT id FROM patients WHERE telephone = ? OR contact2 = ? LIMIT 1', [dto.telephone, dto.telephone]);
+      if (telPris) throw new ConflictException('Ce numéro de téléphone est déjà utilisé par un autre patient.');
+    }
     if (dto.contact2) {
       const [c2] = await this.db.query('SELECT id FROM patients WHERE contact2 = ? OR telephone = ? LIMIT 1', [dto.contact2, dto.contact2]);
       if (c2) throw new ConflictException('Le 2e contact est déjà utilisé par un autre patient.');
