@@ -7,6 +7,7 @@ import { creneauDuJour } from '../../infirmier/gestion-patients/accueil.service'
 import { InfirmierConsultationsService } from '../../infirmier/consultations/consultations.service';
 import { configLiveKit, lancerUrgence } from '../../../common/appel-video';
 import { ConsultationCurativeDto, ModifierIssueDto, NaissanceDto } from './dto/consultation.dto';
+import { type IdentitePersonnelSaisie, verifierIdentiteConsultant } from '../../../common/verification-personnel';
 import { MATERNITE, nettoyerMaternite, typeMaternite, type TypeMaternite } from './dto/maternite';
 import { permissionEnCours, SQL_EN_PERMISSION } from '../../../common/permission-en-cours';
 
@@ -510,6 +511,7 @@ export class DoctorConsultationsService {
     const [c] = await this.db.query(
       `SELECT c.*, COALESCE(NULLIF(c.motif_consultation, ''), a.motif_consultation) AS motif,
               p.code_patient, p.gender, p.birth_date, p.img_url, p.telephone, p.profession, p.num_cmu,
+              pv.id_pvvih,
               (SELECT CONCAT(dl.id, '|', dl.reference) FROM declarations dl WHERE dl.consultation_id = c.id AND dl.type = 'birth' ORDER BY dl.id DESC LIMIT 1) AS declaration_naissance,
               p.group_sanguin, p.type_allergie_medicamenteuse,
               pu.name AS patient_nom, pu.prenom AS patient_prenom, sr.name AS residence,
@@ -521,6 +523,7 @@ export class DoctorConsultationsService {
          FROM consultations c
          JOIN patients p ON p.id = c.patient_id
          JOIN users pu ON pu.id = p.user_id
+         LEFT JOIN fm_patients_pvvih pv ON pv.patient_id = p.id
          LEFT JOIN sub_prefectures sr ON sr.id = p.residence_actuelle_id
          LEFT JOIN admissions a ON a.id = c.admission_id
          LEFT JOIN prestation_hospitals ph ON ph.id = c.prestation_hospital_id
@@ -588,12 +591,18 @@ export class DoctorConsultationsService {
             d.id,
           ])
         : [];
+    // Télé-expertise reçue : la saisie de la consultation du demandeur est reprise dans le formulaire
+    const origineDocsId = await this.origineDocuments(c);
+    const documentsRequerant = origineDocsId
+      ? (await listerDocuments(this.db, origineDocsId, 'demande')).map((x) => this.presenterReference(x))
+      : [];
     // Télé-expertise issue d'une vraie consultation : la saisie du demandeur pré-remplit le formulaire de l'expert
     // (tant qu'il n'a rien enregistré ; il peut tout modifier)
     const avecConsultationRecue = !!recue && (Number(recue.urgence) === 1 || Number(recue.programmation_directe) !== 1);
-    // Patient référé par l'infirmier·ère (issue « Référence ») : sa saisie pré-remplit aussi le formulaire du médecin
-    const [refRecue] =
-      d.role === 'doctor' && !recue ? await this.db.query('SELECT id, consultation_origine_id FROM fm_references_patient WHERE consultation_destination_id = ? LIMIT 1', [consultationId]) : [];
+    // Patient référé (issue « Référence ») : sa saisie pré-remplit aussi le formulaire du destinataire (médecin ou infirmier·ère)
+    const [refRecue] = !recue
+      ? await this.db.query('SELECT id, consultation_origine_id FROM fm_references_patient WHERE consultation_destination_id = ? LIMIT 1', [consultationId])
+      : [];
     const origineReprise = avecConsultationRecue ? Number(recue.consultation_origine_id) : refRecue ? Number(refRecue.consultation_origine_id) : null;
     const reprise = origineReprise && !c.registre_id && Number(c.status) !== 1 ? await this.repriseOrigine(origineReprise) : null;
     const [demandeur] = reprise
@@ -678,8 +687,11 @@ export class DoctorConsultationsService {
         numCmu: texte(c.num_cmu),
         groupeSanguin: texte(c.group_sanguin),
         allergies: texte(c.type_allergie_medicamenteuse),
+        vihSida: Boolean(texte(c.id_pvvih) || (texte(c.code_patient) && texte(c.patient_nom) === texte(c.code_patient) && !texte(c.patient_prenom))),
       },
       references,
+      /** Images et documents joints par le médecin / infirmier·ère requérant lors de la demande de télémédecine ou référence */
+      documentsRequerant,
       historique: historique.map((h: Ligne) => ({ id: Number(h.id), date: h.created_at, motif: String(h.motif), diagnostic: texte(h.diagnostic_retenu) })),
       // Valeurs du formulaire : registre curatif s'il existe, sinon constantes prises par l'infirmier
       valeurs: {
@@ -1421,8 +1433,9 @@ export class DoctorConsultationsService {
   private static readonly TELE_POUR_MOI = `td.service_id = ? AND (td.hospital_destination_id IS NULL OR td.hospital_destination_id = ?) AND COALESCE(td.doctor_origine_id, 0) <> ?
     AND (td.hospital_destination_id IS NOT NULL OR td.district_origine IS NULL OR (td.hors_district = 0 AND td.district_origine = ?) OR (td.hors_district = 1 AND td.district_origine <> ?))`;
 
-  private async monServiceGlobal(doctorId: unknown): Promise<number> {
-    const [r] = await this.db.query('SELECT sh.service_id FROM doctors dc LEFT JOIN service_hospitals sh ON sh.id = dc.service_hospital_id WHERE dc.id = ? LIMIT 1', [doctorId]);
+  private async monServiceGlobal(acteurId: unknown, role: 'doctor' | 'infirmier' = 'doctor'): Promise<number> {
+    const table = role === 'infirmier' ? 'infirmiers' : 'doctors';
+    const [r] = await this.db.query(`SELECT sh.service_id FROM ${table} a LEFT JOIN service_hospitals sh ON sh.id = a.service_hospital_id WHERE a.id = ? LIMIT 1`, [acteurId]);
     return Number(r?.service_id ?? 0);
   }
 
@@ -1514,7 +1527,7 @@ export class DoctorConsultationsService {
               iu.name AS inf_nom, iu.prenom AS inf_prenom, ou.name AS medecin_origine_nom, ou.prenom AS medecin_origine_prenom,
               s.libelle AS service, hd.label AS hopital_destination, hd.contact AS hopital_destination_contact,
               du.name AS medecin_nom, du.prenom AS medecin_prenom,
-              dest.doctor_id AS dest_doctor_id, pu2.name AS pris_nom, pu2.prenom AS pris_prenom, dh.label AS hopital_prise,
+              dest.doctor_id AS dest_doctor_id, dest.infirmier_id AS dest_infirmier_id, pu2.name AS pris_nom, pu2.prenom AS pris_prenom, dh.label AS hopital_prise,
               rco.diagnostic_retenu, rco.examen_physique
          FROM fm_references_patient rp
          JOIN consultations o ON o.id = rp.consultation_origine_id
@@ -1534,10 +1547,23 @@ export class DoctorConsultationsService {
       [referenceId],
     );
     if (!r) throw new NotFoundException('Référence introuvable.');
+    const monService = await this.monServiceGlobal(Number(a.id), a.role as 'doctor' | 'infirmier');
+    const diffuseePourMonService =
+      Number(r.diffusee) === 1 &&
+      monService > 0 &&
+      Number(r.service_id) === monService &&
+      (!r.hospital_destination_id || Number(r.hospital_destination_id) === Number(a.hospital_id));
     const autorise =
-      (a.role === 'infirmier' && (Number(r.infirmier_origine_id) === Number(a.id) || Number(r.hospital_origine_id) === Number(a.hospital_id))) ||
+      (a.role === 'infirmier' &&
+        (Number(r.infirmier_origine_id) === Number(a.id) ||
+          Number(r.hospital_origine_id) === Number(a.hospital_id) ||
+          Number(r.dest_infirmier_id) === Number(a.id) ||
+          diffuseePourMonService)) ||
       (a.role === 'doctor' &&
-        (Number(r.dest_doctor_id) === Number(a.id) || Number(r.doctor_origine_id) === Number(a.id) || Number(r.hospital_origine_id) === Number(a.hospital_id)));
+        (Number(r.dest_doctor_id) === Number(a.id) ||
+          Number(r.doctor_origine_id) === Number(a.id) ||
+          Number(r.hospital_origine_id) === Number(a.hospital_id) ||
+          diffuseePourMonService));
     if (!autorise) throw new ForbiddenException('Cette fiche de référence ne vous concerne pas.');
     const dr = (n: unknown, p: unknown) => (nom(n, p) ? `Dr ${String(nom(n, p)).replace(/^dr\.?\s*/i, '')}` : null);
     return {
@@ -1588,16 +1614,18 @@ export class DoctorConsultationsService {
     };
   }
 
-  /** Référence envoyée au service, visible par un médecin : son service, son hôpital (ou toute la DMHP) */
-  private static readonly REF_POUR_MOI = `rp.diffusee = 1 AND rp.service_id = ? AND (rp.hospital_destination_id IS NULL OR rp.hospital_destination_id = ?)
-    AND (rp.hospital_destination_id IS NOT NULL OR rp.district_origine IS NULL OR (rp.hors_district = 0 AND rp.district_origine = ?) OR (rp.hors_district = 1 AND rp.district_origine <> ?))
-    AND COALESCE(rp.doctor_origine_id, 0) <> ?`;
+  /** Référence envoyée au service, visible par un agent (médecin ou infirmier·ère) : son service, son hôpital (ou toute la DMHP) */
+  private static readonly REF_POUR_MOI_BASE = `rp.diffusee = 1 AND rp.service_id = ? AND (rp.hospital_destination_id IS NULL OR rp.hospital_destination_id = ?)
+    AND (rp.hospital_destination_id IS NOT NULL OR rp.district_origine IS NULL OR (rp.hors_district = 0 AND rp.district_origine = ?) OR (rp.hors_district = 1 AND rp.district_origine <> ?))`;
 
-  /** MÉDECIN > TÉLÉMÉDECINE : patients référés à mon service (sans médecin choisi), pas encore pris en charge */
-  async referencesDisponibles(userId: number) {
-    const d = await this.medecin(userId);
+  /** MÉDECIN / INFIRMIER > RÉFÉRENCEMENT : patients référés à mon service (sans destinataire), pas encore pris en charge */
+  async referencesDisponibles(userId: number, role: 'doctor' | 'infirmier' = 'doctor') {
+    const d = await this.acteur(userId, role);
+    const serviceGlobal = await this.monServiceGlobal(d.id, role);
+    if (!serviceGlobal) return [];
+    const exclureOrigine = role === 'infirmier' ? 'COALESCE(rp.infirmier_origine_id, 0) <> ?' : 'COALESCE(rp.doctor_origine_id, 0) <> ?';
     const rows: Ligne[] = await this.db.query(
-      `SELECT rp.id, rp.type, rp.consultation_destination_id, rp.motif, rp.created_at, s.libelle AS service, ho.label AS hopital,
+      `SELECT rp.id, rp.code, rp.type, rp.consultation_destination_id, rp.motif, rp.created_at, s.libelle AS service, ho.label AS hopital,
               iu.name AS inf_nom, iu.prenom AS inf_prenom, ou.name AS med_nom, ou.prenom AS med_prenom,
               p.id AS patient_id, p.code_patient, p.gender, p.birth_date, p.img_url, pu.name AS patient_nom, pu.prenom AS patient_prenom
          FROM fm_references_patient rp
@@ -1607,12 +1635,14 @@ export class DoctorConsultationsService {
          LEFT JOIN hospitals ho ON ho.id = rp.hospital_origine_id
          LEFT JOIN infirmiers i ON i.id = rp.infirmier_origine_id LEFT JOIN users iu ON iu.id = i.user_id
          LEFT JOIN doctors od ON od.id = rp.doctor_origine_id LEFT JOIN users ou ON ou.id = od.user_id
-        WHERE c.doctor_id IS NULL AND c.status = 0 AND c.deleted_at IS NULL AND ${DoctorConsultationsService.REF_POUR_MOI}
+        WHERE c.doctor_id IS NULL AND c.infirmier_id IS NULL AND c.status = 0 AND c.deleted_at IS NULL
+          AND ${DoctorConsultationsService.REF_POUR_MOI_BASE} AND ${exclureOrigine}
         ORDER BY rp.created_at ASC LIMIT 100`,
-      [await this.monServiceGlobal(d.id), d.hospital_id, ...Array(2).fill(await this.districtDe(d.hospital_id)), d.id],
+      [serviceGlobal, d.hospital_id, ...Array(2).fill(await this.districtDe(d.hospital_id)), d.id],
     );
     return rows.map((r) => ({
       referenceId: Number(r.id),
+      code: texte(r.code) ?? `REF-${r.id}`,
       consultationId: Number(r.consultation_destination_id),
       externe: r.type === 'externe',
       recueLe: r.created_at,
@@ -1635,32 +1665,128 @@ export class DoctorConsultationsService {
     }));
   }
 
-  /** Prise en charge d'un patient référé au service : le premier médecin l'obtient ; la consultation passe dans son hôpital */
-  async prendreReference(userId: number, referenceId: number) {
-    const d = await this.medecin(userId);
+  /** MÉDECIN / INFIRMIER > RÉFÉRENCEMENT : patients référés attribués à l'agent (ou émis par l'infirmier·ère) */
+  async referencesRecues(userId: number, filtre = 'en-attente', role: 'doctor' | 'infirmier' = 'doctor') {
+    const d = await this.acteur(userId, role);
+    const estInf = role === 'infirmier';
+    const condition = estInf
+      ? '((c.infirmier_id = ? AND c.doctor_id IS NULL) OR rp.infirmier_origine_id = ?)'
+      : 'c.doctor_id = ?';
+    const params = estInf ? [d.id, d.id] : [d.id];
+    const [compte] = await this.db.query(
+      `SELECT SUM(c.status = 0) AS en_attente,
+              SUM(c.status = 1) AS terminees,
+              SUM(${estInf ? 'c.infirmier_id = ? AND c.doctor_id IS NULL AND c.status = 0' : 'c.status = 0'}) AS a_traiter,
+              COUNT(*) AS toutes
+         FROM fm_references_patient rp
+         JOIN consultations c ON c.id = rp.consultation_destination_id
+        WHERE ${condition} AND c.deleted_at IS NULL`,
+      estInf ? [d.id, ...params] : params,
+    );
+    const clause = filtre === 'terminees' ? 'AND c.status = 1' : filtre === 'toutes' ? '' : 'AND c.status = 0';
+    const rows: Ligne[] = await this.db.query(
+      `SELECT rp.id, rp.code, rp.type, rp.consultation_origine_id, rp.consultation_destination_id, rp.motif, rp.created_at,
+              rp.infirmier_origine_id, s.libelle AS service, ho.label AS hopital, hd.label AS hopital_dest,
+              c.status, c.doctor_id AS dest_doctor_id, c.infirmier_id AS dest_infirmier_id, r.issue_consultation,
+              iu.name AS inf_nom, iu.prenom AS inf_prenom, ou.name AS med_nom, ou.prenom AS med_prenom,
+              du.name AS dest_med_nom, du.prenom AS dest_med_prenom,
+              p.id AS patient_id, p.code_patient, p.gender, p.birth_date, p.img_url, pu.name AS patient_nom, pu.prenom AS patient_prenom
+         FROM fm_references_patient rp
+         JOIN consultations c ON c.id = rp.consultation_destination_id
+         JOIN patients p ON p.id = c.patient_id JOIN users pu ON pu.id = p.user_id
+         LEFT JOIN services s ON s.id = rp.service_id
+         LEFT JOIN hospitals ho ON ho.id = rp.hospital_origine_id
+         LEFT JOIN hospitals hd ON hd.id = COALESCE(c.hospital_id, rp.hospital_destination_id)
+         LEFT JOIN infirmiers i ON i.id = rp.infirmier_origine_id LEFT JOIN users iu ON iu.id = i.user_id
+         LEFT JOIN doctors od ON od.id = rp.doctor_origine_id LEFT JOIN users ou ON ou.id = od.user_id
+         LEFT JOIN doctors dd ON dd.id = c.doctor_id LEFT JOIN users du ON du.id = dd.user_id
+         LEFT JOIN registres r ON r.id = (SELECT MAX(id) FROM registres WHERE consultation_id = c.id)
+        WHERE ${condition} AND c.deleted_at IS NULL ${clause}
+        ORDER BY c.status ASC, rp.created_at DESC LIMIT 200`,
+      params,
+    );
+    const issueLib = (x: unknown) => {
+      const i = texte(x)?.toLowerCase();
+      return i ? (LIBELLES_ISSUE[i] ?? String(x)) : null;
+    };
+    return {
+      compteurs: {
+        enAttente: Number(compte?.en_attente ?? 0),
+        terminees: Number(compte?.terminees ?? 0),
+        aTraiter: Number(compte?.a_traiter ?? 0),
+        toutes: Number(compte?.toutes ?? 0),
+      },
+      liste: rows.map((r) => {
+        const emise = estInf && Number(r.infirmier_origine_id) === Number(d.id) && Number(r.dest_infirmier_id) !== Number(d.id);
+        const destMed = nom(r.dest_med_nom, r.dest_med_prenom);
+        return {
+          referenceId: Number(r.id),
+          code: texte(r.code) ?? `REF-${r.id}`,
+          consultationId: emise ? Number(r.consultation_origine_id) : Number(r.consultation_destination_id),
+          externe: r.type === 'externe',
+          sens: emise ? ('emise' as const) : ('recue' as const),
+          recueLe: r.created_at,
+          motif: texte(r.motif),
+          referePar: emise
+            ? destMed
+              ? `Vers Dr ${destMed.replace(/^dr\.?\s*/i, '')}`
+              : `Vers ${texte(r.service) ?? 'service'}`
+            : nom(r.med_nom, r.med_prenom)
+              ? `Dr ${String(nom(r.med_nom, r.med_prenom)).replace(/^dr\.?\s*/i, '')}`
+              : nom(r.inf_nom, r.inf_prenom)
+                ? `${nom(r.inf_nom, r.inf_prenom)} (infirmier·ère)`
+                : null,
+          hopital: texte(emise ? r.hopital_dest : r.hopital),
+          service: texte(r.service),
+          terminee: Number(r.status) === 1,
+          issue: issueLib(r.issue_consultation),
+          patient: {
+            id: Number(r.patient_id),
+            code: texte(r.code_patient) ?? '—',
+            nom: nom(r.patient_nom, r.patient_prenom) ?? '—',
+            genre: texte(r.gender),
+            dateNaissance: texte(r.birth_date),
+            imgUrl: texte(r.img_url),
+          },
+        };
+      }),
+    };
+  }
+
+  /** Prise en charge d'un patient référé au service : le premier agent (médecin ou infirmier·ère) l'obtient */
+  async prendreReference(userId: number, referenceId: number, role: 'doctor' | 'infirmier' = 'doctor') {
+    const d = await this.acteur(userId, role);
+    const serviceGlobal = await this.monServiceGlobal(d.id, role);
+    const exclureOrigine = role === 'infirmier' ? 'COALESCE(rp.infirmier_origine_id, 0) <> ?' : 'COALESCE(rp.doctor_origine_id, 0) <> ?';
     const [r] = await this.db.query(
-      `SELECT rp.id, rp.consultation_destination_id, rp.service_id, c.doctor_id FROM fm_references_patient rp
+      `SELECT rp.id, rp.consultation_destination_id, rp.service_id, c.doctor_id, c.infirmier_id FROM fm_references_patient rp
          JOIN consultations c ON c.id = rp.consultation_destination_id AND c.status = 0 AND c.deleted_at IS NULL
-        WHERE rp.id = ? AND ${DoctorConsultationsService.REF_POUR_MOI} LIMIT 1`,
-      [referenceId, await this.monServiceGlobal(d.id), d.hospital_id, ...Array(2).fill(await this.districtDe(d.hospital_id)), d.id],
+        WHERE rp.id = ? AND ${DoctorConsultationsService.REF_POUR_MOI_BASE} AND ${exclureOrigine} LIMIT 1`,
+      [referenceId, serviceGlobal, d.hospital_id, ...Array(2).fill(await this.districtDe(d.hospital_id)), d.id],
     );
     if (!r) throw new NotFoundException('Référence introuvable ou non adressée à votre service.');
-    if (r.doctor_id) throw new ConflictException('Ce patient a déjà été pris en charge par un autre médecin.');
+    if (r.doctor_id || r.infirmier_id) throw new ConflictException('Ce patient a déjà été pris en charge.');
+    const table = role === 'infirmier' ? 'infirmiers' : 'doctors';
     const [moi] = await this.db.query(
-      `SELECT dc.hospital_id,
+      `SELECT a.hospital_id,
               (SELECT ph.id FROM prestation_hospitals ph JOIN prestation_services ps ON ps.id = ph.prestation_service_id
-                WHERE ph.service_hospital_id = dc.service_hospital_id AND ph.status = 0
+                WHERE ph.service_hospital_id = a.service_hospital_id AND ph.status = 0
                 ORDER BY (ps.libelle LIKE 'Consultation%') DESC, ph.id LIMIT 1) AS prestation_id
-         FROM doctors dc WHERE dc.id = ? LIMIT 1`,
+         FROM ${table} a WHERE a.id = ? LIMIT 1`,
       [d.id],
     );
+    const colonne = role === 'infirmier' ? 'infirmier_id' : 'doctor_id';
     const pris = await this.db.query(
-      `UPDATE consultations SET doctor_id = ?, hospital_id = ?, prestation_hospital_id = COALESCE(?, prestation_hospital_id), updated_at = ?
-        WHERE id = ? AND doctor_id IS NULL AND status = 0`,
+      `UPDATE consultations SET ${colonne} = ?, hospital_id = ?, prestation_hospital_id = COALESCE(?, prestation_hospital_id), updated_at = ?
+        WHERE id = ? AND doctor_id IS NULL AND infirmier_id IS NULL AND status = 0`,
       [d.id, moi?.hospital_id ?? d.hospital_id, moi?.prestation_id ?? null, laravelNow(), r.consultation_destination_id],
     );
-    if (Number(pris.affectedRows) !== 1) throw new ConflictException('Ce patient vient d’être pris en charge par un autre médecin.');
-    await this.db.query('UPDATE fm_references_patient SET doctor_destination_id = ?, pris_le = UTC_TIMESTAMP() WHERE id = ?', [d.id, r.id]);
+    if (Number(pris.affectedRows) !== 1) throw new ConflictException('Ce patient vient d’être pris en charge.');
+    if (role === 'doctor') {
+      await this.db.query('UPDATE fm_references_patient SET doctor_destination_id = ?, pris_le = UTC_TIMESTAMP() WHERE id = ?', [d.id, r.id]);
+    } else {
+      await this.db.query('UPDATE fm_references_patient SET pris_le = UTC_TIMESTAMP() WHERE id = ?', [r.id]);
+    }
     return { success: true, message: 'Patient pris en charge : sa consultation est prête.', consultationId: Number(r.consultation_destination_id) };
   }
 
@@ -1671,7 +1797,45 @@ export class DoctorConsultationsService {
   }
 
   /** Issues qui autorisent des documents joints */
-  static readonly ISSUES_REFERENCE = ['sortie', 'refere-interne', 'refere-externe'];
+  static readonly ISSUES_REFERENCE = ['sortie', 'refere-interne', 'refere-externe', 'teleconsultation', 'reference'];
+
+  /** Consultation d'origine ayant transmis une demande (télé-expertise, référence ou téléconsultation) */
+  private async origineDocuments(c: Ligne): Promise<number | null> {
+    const id = Number(c.id);
+    const [ref] = await this.db.query('SELECT consultation_origine_id FROM fm_references WHERE consultation_destination_id = ? LIMIT 1', [id]);
+    if (ref?.consultation_origine_id) return Number(ref.consultation_origine_id);
+    const [rp] = await this.db.query('SELECT consultation_origine_id FROM fm_references_patient WHERE consultation_destination_id = ? LIMIT 1', [id]);
+    if (rp?.consultation_origine_id) return Number(rp.consultation_origine_id);
+    const motif = String(c.motif_consultation ?? '');
+    if (/^(Téléconsultation|Appel d’urgence) demand/i.test(motif) && c.patient_id) {
+      const [prec] = await this.db.query(
+        `SELECT c2.id
+           FROM consultations c2
+          WHERE c2.patient_id = ? AND c2.id < ? AND c2.deleted_at IS NULL
+            AND EXISTS (SELECT 1 FROM fm_documents_references dr WHERE dr.consultation_id = c2.id AND dr.nature = 'demande')
+          ORDER BY c2.id DESC LIMIT 1`,
+        [c.patient_id, id],
+      );
+      if (prec?.id) return Number(prec.id);
+    }
+    return null;
+  }
+
+  /** Lecture d'un document / image joint par le requérant pour la consultation destinataire */
+  async fichierRequerant(userId: number, consultationId: number, docId: string, role: 'doctor' | 'infirmier' = 'doctor') {
+    const d = await this.acteur(userId, role);
+    const [c] = await this.db.query(
+      'SELECT id, patient_id, doctor_id, infirmier_id, motif_consultation FROM consultations WHERE id = ? AND deleted_at IS NULL LIMIT 1',
+      [consultationId],
+    );
+    if (!c) throw new NotFoundException('Consultation introuvable.');
+    if (!this.lisible(c, d)) throw new ForbiddenException("Cette consultation n'est pas attribuée à votre compte.");
+    const origineId = await this.origineDocuments(c);
+    if (!origineId) throw new NotFoundException('Document introuvable.');
+    const r = await lireDocument(this.db, origineId, docId, 'demande');
+    if (!r) throw new NotFoundException('Document introuvable.');
+    return r;
+  }
 
   private presenterReference(x: DocumentPrive) {
     return { id: x.id, libelle: x.libelle, nom: x.nom, type: x.type, taille: x.taille, ajouteLe: x.ajouteLe };
@@ -1703,8 +1867,18 @@ export class DoctorConsultationsService {
   }
 
   /** Ajout de documents (libellé obligatoire pour chacun) */
-  async ajouterReferences(userId: number, consultationId: number, fichiers: Express.Multer.File[], libelles: string[], role: 'doctor' | 'infirmier' = 'doctor') {
-    await this.consultationReferee(userId, consultationId, role);
+  async ajouterReferences(
+    userId: number,
+    consultationId: number,
+    fichiers: Express.Multer.File[],
+    libelles: string[],
+    role: 'doctor' | 'infirmier' = 'doctor',
+    identite?: IdentitePersonnelSaisie,
+  ) {
+    const { d } = await this.consultationReferee(userId, consultationId, role);
+    if (this.estCompteService(d)) {
+      await verifierIdentiteConsultant(this.db, consultationId, identite);
+    }
     const ajoutes = await ajouterDocuments(this.db, consultationId, fichiers, libelles, userId);
     return {
       success: true,
@@ -1720,8 +1894,17 @@ export class DoctorConsultationsService {
     return r;
   }
 
-  async supprimerReference(userId: number, consultationId: number, docId: string, role: 'doctor' | 'infirmier' = 'doctor') {
-    await this.consultationReferee(userId, consultationId, role);
+  async supprimerReference(
+    userId: number,
+    consultationId: number,
+    docId: string,
+    role: 'doctor' | 'infirmier' = 'doctor',
+    identite?: IdentitePersonnelSaisie,
+  ) {
+    const { d } = await this.consultationReferee(userId, consultationId, role);
+    if (this.estCompteService(d)) {
+      await verifierIdentiteConsultant(this.db, consultationId, identite);
+    }
     if (!(await supprimerDocument(this.db, consultationId, docId))) throw new NotFoundException('Document introuvable.');
     return { success: true, message: 'Document retiré de la référence.' };
   }
@@ -2341,7 +2524,7 @@ export class DoctorConsultationsService {
       remise_milda_enfant: dto.mildaRemise ?? null,
       cdip_propose: dto.cdipPropose ?? null,
       cdip_realise: dto.cdipRealise ?? null,
-      code_depistage_client: dto.codeDepistage ?? null,
+      code_depistage_client: dto.cdipRealise === 'Oui' ? (dto.codeDepistage ?? null) : null,
     };
     const cols = Object.keys(curative);
     const [existant] = await this.db.query('SELECT id FROM registre_consultation_curatives WHERE registre_id = ? ORDER BY id DESC LIMIT 1', [registre.id]);
@@ -2818,11 +3001,23 @@ export class DoctorConsultationsService {
     };
   }
 
+  /** Vérifie l'identité du personnel consultant avant modification depuis l'historique (compte de service) */
+  async verifierPersonnelConsultation(userId: number, consultationId: number, saisie: IdentitePersonnelSaisie, role: 'doctor' | 'infirmier' = 'doctor') {
+    const d = await this.acteur(userId, role);
+    const [c] = await this.db.query('SELECT id, doctor_id, infirmier_id FROM consultations WHERE id = ? AND deleted_at IS NULL LIMIT 1', [consultationId]);
+    if (!c) throw new NotFoundException('Consultation introuvable.');
+    if (!this.attribuee(c, d)) throw new ForbiddenException("Cette consultation n'est pas attribuée à votre compte.");
+    if (this.estCompteService(d)) {
+      await verifierIdentiteConsultant(this.db, consultationId, saisie);
+    }
+    return { autorise: true };
+  }
+
   /**
    * Modification ultérieure de l'issue d'une consultation déjà terminée :
    * permet de transférer plus tard le dossier pour une télé-expertise, une référence ou une téléconsultation.
    */
-  async modifierIssue(userId: number, consultationId: number, dto: ModifierIssueDto, role: 'doctor' | 'infirmier' = 'doctor') {
+  async modifierIssue(userId: number, consultationId: number, dto: ModifierIssueDto, role: 'doctor' | 'infirmier' = 'doctor', identite?: IdentitePersonnelSaisie) {
     const d = await this.acteur(userId, role);
     const infirmier = role === 'infirmier';
     const [c] = await this.db.query(
@@ -2836,6 +3031,7 @@ export class DoctorConsultationsService {
     if (!c) throw new NotFoundException('Consultation introuvable.');
     if (!this.attribuee(c, d)) throw new ForbiddenException("Cette consultation n'est pas attribuée à votre compte.");
     if (Number(c.status) !== 1) throw new BadRequestException("Terminez d'abord la consultation avant de modifier son issue.");
+    if (this.estCompteService(d)) await verifierIdentiteConsultant(this.db, consultationId, identite ?? {});
 
     const now = laravelNow();
     const suffixe = `${consultationId}${Date.now().toString().slice(-4)}`;

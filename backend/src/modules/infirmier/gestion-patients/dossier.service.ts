@@ -1,9 +1,10 @@
-import { BadRequestException, Injectable, NotFoundException } from '@nestjs/common';
+import { BadRequestException, ForbiddenException, Injectable, NotFoundException } from '@nestjs/common';
 import { InjectDataSource } from '@nestjs/typeorm';
 import { DataSource } from 'typeorm';
 import { ajouterDocuments, lireDocument } from '../../../common/documents-prives';
 import { laravelNow } from '../../../common/laravel';
-import { CompleterPrescriptionsDto, ModifierBilanDto } from './dto/completer-prescriptions.dto';
+import { type IdentitePersonnelSaisie, verifierIdentiteConsultant } from '../../../common/verification-personnel';
+import { CompleterPrescriptionsDto, ModifierBilanDto, VerifierPersonnelDto } from './dto/completer-prescriptions.dto';
 
 type Ligne = Record<string, unknown>;
 const nom = (n: unknown, p: unknown) => `${(n as string) ?? ''} ${(p as string) ?? ''}`.trim() || null;
@@ -14,6 +15,22 @@ const iso = (v: unknown): string | null => {
   if (v instanceof Date) return Number.isNaN(v.getTime()) ? null : v.toISOString();
   const m = /^(\d{4}-\d{2}-\d{2})(?:[ T](\d{2}:\d{2}(?::\d{2})?))?/.exec(String(v));
   return m ? `${m[1]}T${m[2] ?? '00:00:00'}Z`.replace(/T(\d{2}:\d{2})Z$/, 'T$1:00Z') : null;
+};
+
+const DELAI_MODIFICATION_MS = 24 * 60 * 60 * 1000;
+
+/** Une consultation dans le dossier médical reste modifiable tant qu'elle n'a pas dépassé 24 h */
+const estModifiable = (dateCreation: unknown): boolean => {
+  const s = iso(dateCreation);
+  if (!s) return false;
+  const t = Date.parse(s);
+  return !Number.isNaN(t) && Date.now() - t <= DELAI_MODIFICATION_MS;
+};
+
+const verifierDelai24h = (dateCreation: unknown) => {
+  if (!estModifiable(dateCreation)) {
+    throw new ForbiddenException('Cette consultation date de plus de 24 heures et ne peut plus être modifiée.');
+  }
 };
 
 /**
@@ -32,13 +49,13 @@ export class InfirmierDossierService {
   /** Agent connecté : infirmier·ère ou médecin (même dossier, en lecture seule) */
   private async agent(userId: number, role: 'infirmier' | 'doctor') {
     const table = role === 'doctor' ? 'doctors' : 'infirmiers';
-    const [a] = await this.db.query(`SELECT id FROM ${table} WHERE user_id = ? LIMIT 1`, [userId]);
+    const [a] = await this.db.query(`SELECT id, matricule FROM ${table} WHERE user_id = ? LIMIT 1`, [userId]);
     if (!a) throw new NotFoundException(role === 'doctor' ? 'Profil médecin introuvable.' : 'Profil infirmier introuvable.');
-    return { id: Number(a.id), role };
+    return { id: Number(a.id), role, compteService: String(a.matricule ?? '').startsWith('SRV') };
   }
 
   async dossier(userId: number, patientId: number, role: 'infirmier' | 'doctor' = 'infirmier') {
-    await this.agent(userId, role);
+    const ag = await this.agent(userId, role);
 
     const [p] = await this.db.query(
       `SELECT p.*, u.name, u.prenom, u.email, sa.name AS residence, sn.name AS lieu_naissance
@@ -107,6 +124,7 @@ export class InfirmierDossierService {
     const nbFichiersParCons = new Map(fichiersComptes.map((r) => [Number(r.consultation_id), Number(r.n)]));
 
     return {
+      compteService: ag.compteService,
       patient: {
         id: Number(p.id),
         code: p.code_patient,
@@ -156,6 +174,7 @@ export class InfirmierDossierService {
           medecin: nom(c.medecin_nom, c.medecin_prenom),
           infirmier: nom(c.infirmier_nom, c.infirmier_prenom),
           terminee,
+          modifiable: estModifiable(c.created_at),
           issue: issue && issue !== 'En cours' ? issue : null,
           constantes: {
             tension: val(c.tension_arterielle, c.r_ta),
@@ -605,6 +624,24 @@ export class InfirmierDossierService {
     return Number(res.insertId);
   }
 
+  /** Vérifie l'identité du personnel avant modification/ajout depuis le dossier médical (compte de service) */
+  async verifierPersonnelParcours(
+    userId: number,
+    patientId: number,
+    consultationId: number,
+    dto: VerifierPersonnelDto,
+    role: 'infirmier' | 'doctor' = 'infirmier',
+  ) {
+    const ag = await this.agent(userId, role);
+    const [c] = await this.db.query('SELECT id, created_at FROM consultations WHERE id = ? AND patient_id = ? AND deleted_at IS NULL LIMIT 1', [consultationId, patientId]);
+    if (!c) throw new NotFoundException('Intervention introuvable.');
+    verifierDelai24h(c.created_at);
+    if (ag.compteService) {
+      await verifierIdentiteConsultant(this.db, consultationId, dto);
+    }
+    return { autorise: true };
+  }
+
   /** Complète les prescriptions (ordonnance, bulletin d'examens, arrêt de travail) d'une consultation depuis le dossier médical */
   async completerPrescriptions(
     userId: number,
@@ -612,10 +649,13 @@ export class InfirmierDossierService {
     consultationId: number,
     dto: CompleterPrescriptionsDto,
     role: 'infirmier' | 'doctor' = 'infirmier',
+    identite?: IdentitePersonnelSaisie,
   ) {
-    await this.agent(userId, role);
-    const [c] = await this.db.query('SELECT id FROM consultations WHERE id = ? AND patient_id = ? AND deleted_at IS NULL LIMIT 1', [consultationId, patientId]);
+    const ag = await this.agent(userId, role);
+    const [c] = await this.db.query('SELECT id, created_at FROM consultations WHERE id = ? AND patient_id = ? AND deleted_at IS NULL LIMIT 1', [consultationId, patientId]);
     if (!c) throw new NotFoundException('Intervention introuvable.');
+    verifierDelai24h(c.created_at);
+    if (ag.compteService) await verifierIdentiteConsultant(this.db, consultationId, identite ?? {});
 
     const medicaments = (dto.medicaments ?? []).filter((m) => m.drugId || m.nom?.trim());
     const examens = (dto.examens ?? []).map((e) => e.trim()).filter(Boolean);
@@ -708,10 +748,13 @@ export class InfirmierDossierService {
     fichiers: Express.Multer.File[],
     libelles: string[],
     role: 'infirmier' | 'doctor' = 'infirmier',
+    identite?: IdentitePersonnelSaisie,
   ) {
-    await this.agent(userId, role);
-    const [c] = await this.db.query('SELECT id FROM consultations WHERE id = ? AND patient_id = ? AND deleted_at IS NULL LIMIT 1', [consultationId, patientId]);
+    const ag = await this.agent(userId, role);
+    const [c] = await this.db.query('SELECT id, created_at FROM consultations WHERE id = ? AND patient_id = ? AND deleted_at IS NULL LIMIT 1', [consultationId, patientId]);
     if (!c) throw new NotFoundException('Intervention introuvable.');
+    verifierDelai24h(c.created_at);
+    if (ag.compteService) await verifierIdentiteConsultant(this.db, consultationId, identite ?? {});
     const n = await ajouterDocuments(this.db, consultationId, fichiers, libelles, userId, 'demande');
     return {
       success: true,
@@ -726,10 +769,13 @@ export class InfirmierDossierService {
     consultationId: number,
     dto: ModifierBilanDto,
     role: 'infirmier' | 'doctor' = 'infirmier',
+    identite?: IdentitePersonnelSaisie,
   ) {
-    await this.agent(userId, role);
-    const [c] = await this.db.query('SELECT id FROM consultations WHERE id = ? AND patient_id = ? AND deleted_at IS NULL LIMIT 1', [consultationId, patientId]);
+    const ag = await this.agent(userId, role);
+    const [c] = await this.db.query('SELECT id, created_at FROM consultations WHERE id = ? AND patient_id = ? AND deleted_at IS NULL LIMIT 1', [consultationId, patientId]);
     if (!c) throw new NotFoundException('Intervention introuvable.');
+    verifierDelai24h(c.created_at);
+    if (ag.compteService) await verifierIdentiteConsultant(this.db, consultationId, identite ?? {});
 
     const now = laravelNow();
     const motif = dto.motif.trim();

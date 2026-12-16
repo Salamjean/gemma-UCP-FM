@@ -1403,7 +1403,7 @@ export interface InscriptionPatientSaisie {
   lieuNaissance?: number;
   residence?: number;
   pays: string;
-  situationMatrimoniale: string;
+  situationMatrimoniale?: string;
   telephone: string;
   /** Numéro partagé (ex. parent d'un enfant) : autorise un numéro déjà existant */
   telephonePartage?: boolean;
@@ -1437,6 +1437,8 @@ export interface InterventionDossier {
   medecin: string | null;
   infirmier: string | null;
   terminee: boolean;
+  /** Modifiable dans le dossier médical uniquement dans les 24 h suivant la consultation */
+  modifiable?: boolean;
   issue: string | null;
   constantes: Record<'tension' | 'temperature' | 'poids' | 'pouls' | 'saturation' | 'glycemie' | 'taille' | 'imc', string | null>;
   ordonnances: { type: string; reference: string | null; medicaments: { nom: string; posologie: string | null; quantite: string | null; duree: string | null }[] }[];
@@ -1445,6 +1447,8 @@ export interface InterventionDossier {
 }
 
 export interface DossierMedical {
+  /** Compte de service : exige la vérification d'identité du personnel consultant avant toute modification */
+  compteService?: boolean;
   patient: {
     id: number;
     code: string;
@@ -1571,6 +1575,7 @@ export interface DoctorTelemedecineItem {
 /** Patient référé à mon service par un·e infirmier·ère (aucun médecin choisi), à prendre en charge */
 export interface ReferenceDisponible {
   referenceId: number;
+  code?: string;
   consultationId: number;
   externe: boolean;
   recueLe: string;
@@ -1580,6 +1585,19 @@ export interface ReferenceDisponible {
   hopital: string | null;
   service: string | null;
   patient: DoctorConsultationItem['patient'];
+}
+
+export interface ReferenceRecueItem extends ReferenceDisponible {
+  code: string;
+  /** recue = patient référé vers mon service ; emise = patient que j'ai référé */
+  sens?: 'recue' | 'emise';
+  terminee: boolean;
+  issue: string | null;
+}
+
+export interface DoctorReferencesRecues {
+  compteurs: { enAttente: number; terminees: number; aTraiter?: number; toutes: number };
+  liste: ReferenceRecueItem[];
 }
 
 /** Fiche de référence remise au patient */
@@ -1783,6 +1801,8 @@ export interface DoctorConsultationFormulaire {
   materniteReprise: { date: string; source: 'prenatale' | 'postnatale'; detail: string | null } | null;
   /** documents joints si la consultation a été référée */
   references: DocumentReference[];
+  /** images et documents joints par le médecin / agent requérant (télé-expertise, téléconsultation, référence) */
+  documentsRequerant?: DocumentReference[];
   consultation: {
     /** Service de la consultation : « Envoyer au médecin » ne propose que ses médecins */
     serviceId: number | null;
@@ -1810,6 +1830,8 @@ export interface DoctorConsultationFormulaire {
     numCmu: string | null;
     groupeSanguin: string | null;
     allergies: string | null;
+    /** Patient suivi pour le VIH/SIDA (dossier anonyme / ID PVVIH) */
+    vihSida?: boolean;
   };
   historique: { id: number; date: string; motif: string; diagnostic: string | null }[];
   valeurs: ConsultationCurativeValeurs;
@@ -2030,12 +2052,45 @@ export interface RefereDetail {
   motif: string | null;
   justification: string | null;
   diagnostic: string | null;
+  autresPathologies?: string | null;
   examenPhysique: string | null;
   referePar: string | null;
   service: string | null;
   hopital: string | null;
   hopitalContact: string | null;
-  constantes: Record<'tension' | 'temperature' | 'pouls' | 'poids' | 'taille' | 'saturation', string | null>;
+  hopitalLogo?: string | null;
+  expertNom?: string | null;
+  constantes: Record<'tension' | 'temperature' | 'pouls' | 'poids' | 'taille' | 'saturation', string | null> & {
+    imc?: string | null;
+    glycemieAJeun?: string | null;
+    frequenceRespiratoire?: string | null;
+  };
+  antecedents?: {
+    hta: string | null;
+    alcool: string | null;
+    tabac: string | null;
+    drepanocytaire: string | null;
+    traitementMedicamenteux: string | null;
+    traitementAnterieur: string | null;
+    antecedentMedical: string | null;
+    autreAntecedentMedical: string | null;
+    antecedentChirurgical: string | null;
+    nomOperation: string | null;
+    autreAntecedentChirurgical: string | null;
+    grossesse: string | null;
+    ddr: string | null;
+    descriptionGrossesse: string | null;
+  };
+  depistages?: {
+    tdrPaludisme: string | null;
+    goutteEpaisse: string | null;
+    tuberculose: string | null;
+    cdipPropose: string | null;
+    cdipRealise: string | null;
+    codeDepistage: string | null;
+    mildaEligible: string | null;
+    mildaRemise: string | null;
+  };
   prescriptions: { nom: string; quantite: number; posologie: string | null; duree: string | null }[];
   examens: string[];
   patient: DoctorConsultationItem['patient'] & { telephone: string | null; groupeSanguin: string | null; allergies: string | null };

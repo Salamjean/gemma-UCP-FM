@@ -90,9 +90,16 @@ export default function RefereDetail() {
         <p className={c.surtitre}>Référés</p>
         <h1 className={c.titre}>{d ? (d.type === 'externe' ? 'Référence externe' : 'Référence interne') : 'Référence'}</h1>
       </div>
-      <button type="button" className={c.secondaire} onClick={() => navigate(-1)}>
-        <FaArrowLeft aria-hidden="true" /> Retour
-      </button>
+      <div className={c.boutons}>
+        {d && (d.estExpert || d.consultationDestinataire) && (
+          <Link to={`/medecin/referes/${d.origineId}/resume`} className={c.principal}>
+            <FaFilePdf aria-hidden="true" /> Résumé (PDF)
+          </Link>
+        )}
+        <button type="button" className={c.secondaire} onClick={() => navigate(-1)}>
+          <FaArrowLeft aria-hidden="true" /> Retour
+        </button>
+      </div>
     </header>
   );
 

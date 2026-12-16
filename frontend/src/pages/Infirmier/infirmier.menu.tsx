@@ -3,6 +3,7 @@ import {
   FaHourglassHalf,
   FaHospitalUser,
   FaProcedures,
+  FaShareSquare,
   FaShieldAlt,
   FaStethoscope,
   FaSyringe,
@@ -10,7 +11,8 @@ import {
 } from 'react-icons/fa';
 import { MdDashboard } from 'react-icons/md';
 import type { RoleSpace } from '../../layouts/DashboardLayout/types';
-import { apiResultatsExpertise, api } from '../../services/api';
+import { apiReferencement, apiResultatsExpertise, api } from '../../services/api';
+import { ReferencementInfirmier } from '../Doctor/Referencement';
 import { DocumentExpertiseInfirmier, ResultatExpertiseInfirmier, ResultatsExpertiseInfirmier } from '../Doctor/ResultatsExpertise';
 import { ProgrammerTelemedecineInfirmier } from '../Doctor/Telemedecine/Programmer';
 import type { AuthUser } from '../../types';
@@ -34,6 +36,15 @@ const serviceSoins = (u: AuthUser) => u.profile.serviceId === 4;
 const teleconsultationActive = (u: AuthUser) => u.profile.teleconsultationActive !== false;
 /** Badge de la sidebar : télémédecines en attente (fonction stable, définie une seule fois) */
 const compterTelemedecines = () => api.infirmier.teleconsultations.enAttente().then((r) => r.enAttente);
+/** Badge de la sidebar Référencement : références adressées au service + prises en charge en attente */
+const compterReferencements = async () => {
+  const ref = apiReferencement('infirmier');
+  const [dispo, recues] = await Promise.all([
+    ref.disponibles().then((l) => l.length).catch(() => 0),
+    ref.recues('en-attente').then((d) => d.compteurs.aTraiter ?? 0).catch(() => 0),
+  ]);
+  return dispo + recues;
+};
 /** Badge du menu : résultats d'expertise reçus non lus */
 const compterResultats = () => apiResultatsExpertise('infirmier').nonLus().then((r) => r.nonLus);
 
@@ -87,6 +98,14 @@ export const infirmierSpace: RoleSpace = {
       badge: compterTelemedecines,
       // Bouton « Programmer » : recherche du patient puis téléconsultation ou télé-expertise
       hiddenPages: [{ label: 'Programmer', path: 'teleconsultations/programmer', element: <ProgrammerTelemedecineInfirmier /> }],
+    },
+    // Référencement : demandes dont l'issue est « Référence » (reçues pour le service ou émises par l'infirmier·ère)
+    {
+      label: 'Référencement',
+      icon: FaShareSquare,
+      path: 'referencement',
+      element: <ReferencementInfirmier />,
+      badge: compterReferencements,
     },
     // Consultations : plus de sous-onglets, l'onglet ouvre directement l'historique.
     // « Nouvelles » et « En attente » restent accessibles par les liens (tableau de bord, historique).

@@ -22,6 +22,7 @@ import { FaPaperPlane,
   FaTimes,
   FaUserMd,
   FaFileDownload,
+  FaFilePdf,
   FaDownload,
   FaPhoneVolume,
   FaVideo,
@@ -29,12 +30,14 @@ import { FaPaperPlane,
 import { Link, useLocation, useNavigate, useParams } from 'react-router-dom';
 import ConfirmDialog from '../../../../components/ConfirmDialog';
 import SelectRecherche from '../../../../components/SelectRecherche/SelectRecherche';
+import VerificationPersonnel from '../../../../components/VerificationPersonnel';
 import { alerte, messageErreur } from '../../../../services/alertes';
 import { api as apiGlobal } from '../../../../services/api';
 import { useEspaceConsultation } from './espace';
 import c from '../../../../styles/espace.module.css';
-import type { ConsultationCurativeValeurs, DoctorConsultationFormulaire, DocumentReference, MedicamentPrescrit } from '../../../../types';
+import type { ConsultationCurativeValeurs, DoctorConsultationFormulaire, DocumentReference, MedicamentPrescrit, PersonnelConsultant } from '../../../../types';
 import { age } from '../../../Infirmier/GestionPatients/DossierMedical/outils';
+import { formaterCode5225, REGEX_CODE_5225 } from '../../../Infirmier/Accueil/InscrirePatient';
 import { AvatarPatient, heure, jour } from '../ListeConsultations';
 import s from './FormulaireConsultation.module.css';
 import { DOCUMENTS as DOCUMENTS_IMPRIMABLES } from '../../Documents/DocumentConsultation';
@@ -56,7 +59,7 @@ import { ouvrirAppelVideo } from '../../../../components/AppelVideo';
 import FormulaireAccouchement, { ETAPES_ACCOUCHEMENT, naissanceVide, preparerNaissance, type NaissanceSaisie } from './FormulaireAccouchement';
 import FormulairePostnatal, { ETAPES_POSTNATALES } from './FormulairePostnatal';
 import FormulairePrenatal, { ETAPES_PRENATALES, type ValeursPrenatales } from './FormulairePrenatal';
-import { DocumentsReference, envoyerPieces, PiecesAJoindre, type PieceEnAttente } from './PiecesJointes';
+import { DocumentsReference, DocumentsRequerant, envoyerPieces, PiecesAJoindre, type PieceEnAttente } from './PiecesJointes';
 import { type ChampMasque, masquerConstante } from '../../../../services/saisieConstantes';
 import { REPERES } from '../../../../services/reperesConstantes';
 
@@ -301,6 +304,12 @@ export default function FormulaireConsultation() {
   const [piecesResultat, setPiecesResultat] = useState<PieceEnAttente[]>([]);
   // Étape « Personnel » (compte de service) : matricule, contact et nom & prénoms du consultant
   const [personnel, setPersonnel] = useState({ matricule: '', nomPrenoms: '', contact: '' });
+  // Compte de service (consultation terminée) : vérification d'identité avant modification d'issue ou de documents
+  const [identiteVerifiee, setIdentiteVerifiee] = useState<PersonnelConsultant | null>(null);
+  const [verifEnAttente, setVerifEnAttente] = useState<{
+    titre: string;
+    suite: (identite: PersonnelConsultant) => void | Promise<void>;
+  } | null>(null);
   const E_RESULTAT = E_CLINIQUE_FIN;
   const E_PRESC = E_CLINIQUE_FIN + (etapeResultat ? 1 : 0);
   const E_PERSONNEL = E_PRESC + 1;
@@ -376,6 +385,7 @@ export default function FormulaireConsultation() {
     },
   });
   const feminin = (fiche?.patient.genre ?? '').toLowerCase().startsWith('f');
+  const patientVih = !!fiche?.patient.vihSida;
 
   /** Message bloquant si l'étape 3 n'est pas complète (null = tout est bon) */
   const prescriptionsIncompletes = () => {
@@ -412,6 +422,19 @@ export default function FormulaireConsultation() {
     if (!lecture && n > etape && etape === 0 && !v.motif.trim()) {
       alerte.attention('Veuillez renseigner le motif de consultation.');
       return;
+    }
+    if (!lecture && !maternite && !patientVih && n > 1 && etape <= 1 && v.cdipRealise === 'Oui') {
+      const code = (v.codeDepistage ?? '').trim().toUpperCase();
+      if (!code) {
+        setEtape(1);
+        alerte.attention('Veuillez renseigner le code dépistage client (obligatoire lorsque le CDIP est réalisé).');
+        return;
+      }
+      if (!REGEX_CODE_5225.test(code)) {
+        setEtape(1);
+        alerte.attention('Format du code dépistage invalide (4 à 5 car. / 1 à 2 car. / 1 à 2 car. / 4 à 5 car.).');
+        return;
+      }
     }
     if (!lecture && n > E_PRESC && etape >= E_PRESC) {
       const message = prescriptionsIncompletes();
@@ -502,6 +525,19 @@ export default function FormulaireConsultation() {
       setEtape(0);
       alerte.attention('Veuillez renseigner le motif de consultation.');
       return;
+    }
+    if (!maternite && !patientVih && v.cdipRealise === 'Oui') {
+      const code = (v.codeDepistage ?? '').trim().toUpperCase();
+      if (!code) {
+        setEtape(1);
+        alerte.attention('Veuillez renseigner le code dépistage client (obligatoire lorsque le CDIP est réalisé).');
+        return;
+      }
+      if (!REGEX_CODE_5225.test(code)) {
+        setEtape(1);
+        alerte.attention('Format du code dépistage invalide (4 à 5 car. / 1 à 2 car. / 1 à 2 car. / 4 à 5 car.).');
+        return;
+      }
     }
     // Référence : interne / externe et service obligatoires
     if (v.modeSortie === 'envoi-medecin') {
@@ -611,10 +647,10 @@ export default function FormulaireConsultation() {
       alerte.attention("Veuillez justifier l'issue de la consultation.");
       return;
     }
-    // Télé-expertise reçue : étape « Résultat » — avis obligatoire (consignes et documents facultatifs)
-    if (etapeResultat && !avisResultat.trim()) {
+    // Télé-expertise reçue : étape « Réponse » — consignes, avis (facultatif) ou documents
+    if (etapeResultat && !consignesResultat.trim() && !avisResultat.trim() && piecesResultat.length === 0) {
       setEtape(E_RESULTAT);
-      alerte.attention('Réponse : l’avis / la conclusion est obligatoire.');
+      alerte.attention('Réponse : renseignez les consignes au requérant, un avis ou joignez au moins un document.');
       return;
     }
     setConfirmation(true);
@@ -642,6 +678,11 @@ export default function FormulaireConsultation() {
     const { medicaments, examens, arret, ...textes } = v;
     const payload: Record<string, unknown> = {};
     for (const [k, val] of Object.entries({ ...textes, imc: imcCalcule })) if (val !== null && val !== '') payload[k] = val;
+    if (patientVih) {
+      delete payload.cdipPropose;
+      delete payload.cdipRealise;
+      delete payload.codeDepistage;
+    }
     payload.medicaments = medicaments.map((m) => ({
       ...(m.drugId ? { drugId: m.drugId } : { nom: m.nom, ...(m.unite ? { unite: m.unite } : {}) }),
       ...(m.quantite ? { quantite: m.quantite } : {}),
@@ -737,8 +778,8 @@ export default function FormulaireConsultation() {
         const origineId = fiche.expertiseRecue.origineId;
         try {
           const fd = new FormData();
-          fd.append('avis', avisResultat.trim());
           if (consignesResultat.trim()) fd.append('conduite', consignesResultat.trim());
+          if (avisResultat.trim()) fd.append('avis', avisResultat.trim());
           for (const p of piecesResultat) {
             fd.append('fichiers', p.fichier);
             fd.append('libelles', p.libelle);
@@ -753,11 +794,14 @@ export default function FormulaireConsultation() {
         return;
       }
       const reference = v.modeSortie === 'refere-interne' || v.modeSortie === 'refere-externe';
-      const avecDocuments = v.modeSortie === 'sortie' || reference;
+      const avecDocuments = v.modeSortie === 'sortie' || reference || v.modeSortie === 'teleconsultation' || v.modeSortie === 'envoi-medecin';
       let piecesEnvoyees = false;
       if (avecDocuments && pieces.length) {
         try {
-          const r = await envoyerPieces(api, fiche.consultation.id, pieces);
+          const identiteInitiale = etapePersonnel
+            ? { matricule: personnel.matricule.trim(), contact: personnel.contact, nomPrenoms: personnel.nomPrenoms.trim() }
+            : undefined;
+          const r = await envoyerPieces(api, fiche.consultation.id, pieces, identiteInitiale);
           alerte.succes(`Consultation enregistrée. ${r.message}`);
           setPieces([]);
           piecesEnvoyees = true;
@@ -787,25 +831,37 @@ export default function FormulaireConsultation() {
   const gardeSortie = useGardeSortie(gardeActive);
   const garde = { ...gardeSortie, actif: gardeActive };
 
+  const executerAvecVerification = (titre: string, action: (identite: PersonnelConsultant | null) => void | Promise<void>) => {
+    if (fiche?.compteService) {
+      setVerifEnAttente({ titre, suite: (identite) => action(identite) });
+      return;
+    }
+    void action(null);
+  };
+
   const ouvrirEditionIssue = () => {
-    setEditionIssue(true);
-    setV((x) => ({ ...x, modeSortie: 'teleexpertise', justification: '' }));
-    setPieces([]);
-    setServiceInterne(null);
-    setMedecinReference(null);
-    setServiceExterne(null);
-    setHopitalExterne(null);
-    setMedecinExterne(null);
-    setExpertiseHorsDistrict(false);
-    setMomentReference(momentReferenceVide());
-    setTele(telemedecineVide());
-    setReferenceSaisie(referenceVide());
-    setEtape(E_ISSUE);
-    haut.current?.scrollIntoView({ behavior: 'smooth', block: 'start' });
+    executerAvecVerification('Modifier l’issue / Transférer le dossier', (identite) => {
+      setIdentiteVerifiee(identite);
+      setEditionIssue(true);
+      setV((x) => ({ ...x, modeSortie: 'teleexpertise', justification: '' }));
+      setPieces([]);
+      setServiceInterne(null);
+      setMedecinReference(null);
+      setServiceExterne(null);
+      setHopitalExterne(null);
+      setMedecinExterne(null);
+      setExpertiseHorsDistrict(false);
+      setMomentReference(momentReferenceVide());
+      setTele(telemedecineVide());
+      setReferenceSaisie(referenceVide());
+      setEtape(E_ISSUE);
+      haut.current?.scrollIntoView({ behavior: 'smooth', block: 'start' });
+    });
   };
 
   const annulerEditionIssue = () => {
     setEditionIssue(false);
+    setIdentiteVerifiee(null);
     setPieces([]);
     if (fiche) {
       setV((x) => ({
@@ -863,11 +919,11 @@ export default function FormulaireConsultation() {
 
     setEnvoi(true);
     try {
-      const res = await api.modifierIssue(fiche.consultation.id, payload);
-      const estRef = v.modeSortie === 'refere-interne' || v.modeSortie === 'refere-externe';
-      if (estRef && pieces.length) {
+      const res = await api.modifierIssue(fiche.consultation.id, payload, identiteVerifiee);
+      const estAvecDocs = v.modeSortie === 'refere-interne' || v.modeSortie === 'refere-externe' || v.modeSortie === 'teleconsultation' || v.modeSortie === 'envoi-medecin';
+      if (estAvecDocs && pieces.length) {
         try {
-          await envoyerPieces(api, fiche.consultation.id, pieces);
+          await envoyerPieces(api, fiche.consultation.id, pieces, identiteVerifiee);
           setPieces([]);
         } catch (err) {
           alerte.echec(`Transfert enregistré, mais les documents n’ont pas pu être joints : ${messageErreur(err)}`);
@@ -875,6 +931,7 @@ export default function FormulaireConsultation() {
       }
       alerte.succes(res.message);
       setEditionIssue(false);
+      setIdentiteVerifiee(null);
       if (res.referencePatient) {
         navigate(`${infirmier ? '/infirmier' : '/medecin'}/consultations/reference/${res.referencePatient.id}?imprimer=1`);
         return;
@@ -894,6 +951,11 @@ export default function FormulaireConsultation() {
         <h1 className={c.titre}>{prenatal ? 'Consultation prénatale (CPN)' : postnatal ? 'Consultation postnatale' : accouchement ? 'Accouchement' : 'Consultation curative'}</h1>
       </div>
       <div className={c.boutons}>
+        {!infirmier && fiche?.expertiseRecue && (
+          <Link to={`/medecin/referes/${fiche.expertiseRecue.origineId}/resume`} className={c.secondaire}>
+            <FaFilePdf aria-hidden="true" /> Résumé
+          </Link>
+        )}
         {lecture && fiche?.peutModifierIssue && !editionIssue && (
           <button type="button" className={c.principal} onClick={ouvrirEditionIssue}>
             <FaShareSquare aria-hidden="true" /> Transférer le dossier
@@ -1160,26 +1222,45 @@ export default function FormulaireConsultation() {
                           <span>Recherche de tuberculose</span>
                           <Choix nom="Tuberculose" valeur={v.tuberculose} options={['Oui', 'Non', 'NA']} onChange={maj('tuberculose')} />
                         </div>
+                        {!patientVih && (
+                          <>
+                            <div className={s.ligneChoix}>
+                              <span>CDIP proposé</span>
+                              <Choix nom="CDIP proposé" valeur={v.cdipPropose} options={['Oui', 'Non', 'NA']} onChange={maj('cdipPropose')} />
+                            </div>
+                            <div className={s.ligneChoix}>
+                              <span>CDIP réalisé</span>
+                              <Choix
+                                nom="CDIP réalisé"
+                                valeur={v.cdipRealise}
+                                options={['Oui', 'Non', 'NA']}
+                                onChange={(val) => setV((x) => ({ ...x, cdipRealise: val, ...(val !== 'Oui' ? { codeDepistage: null } : {}) }))}
+                              />
+                            </div>
+                          </>
+                        )}
                         <div className={s.ligneChoix}>
-                          <span>CDIP proposé</span>
-                          <Choix nom="CDIP proposé" valeur={v.cdipPropose} options={['Oui', 'Non', 'NA']} onChange={maj('cdipPropose')} />
-                        </div>
-                        <div className={s.ligneChoix}>
-                          <span>CDIP réalisé</span>
-                          <Choix nom="CDIP réalisé" valeur={v.cdipRealise} options={['Oui', 'Non', 'NA']} onChange={maj('cdipRealise')} />
-                        </div>
-                        <div className={s.ligneChoix}>
-                          <span>MILDA (12–59 mois) éligible</span>
+                          <span>MILDA éligible</span>
                           <Choix nom="MILDA éligible" valeur={v.mildaEligible} options={['Oui', 'Non', 'NA']} onChange={maj('mildaEligible')} />
                         </div>
                         <div className={s.ligneChoix}>
                           <span>MILDA remise</span>
                           <Choix nom="MILDA remise" valeur={v.mildaRemise} options={['Oui', 'Non', 'NA']} onChange={maj('mildaRemise')} />
                         </div>
-                        <label className={`${s.ligneChoix} ${s.ligneSaisie}`}>
-                          <span>Code dépistage client</span>
-                          <input {...champ('codeDepistage')} />
-                        </label>
+                        {!patientVih && v.cdipRealise === 'Oui' && (
+                          <label className={`${s.ligneChoix} ${s.ligneSaisie}`}>
+                            <span>
+                              Code dépistage client <em className={s.requis}>*</em>
+                            </span>
+                            <input
+                              value={v.codeDepistage ?? ''}
+                              onChange={(e) => maj('codeDepistage')(formaterCode5225(e.target.value, v.codeDepistage ?? ''))}
+                              maxLength={17}
+                              placeholder="Ex. 00000/XX/00/00000"
+                              required
+                            />
+                          </label>
+                        )}
                       </div>
                     </div>
                   </div>
@@ -1445,6 +1526,13 @@ export default function FormulaireConsultation() {
                         )}
                       </div>
                     )}
+
+                    {/* Images et documents joints par le médecin / agent requérant */}
+                    {(fiche.documentsRequerant?.length ?? 0) > 0 && (
+                      <div className={s.carteDoc}>
+                        <DocumentsRequerant consultationId={fiche.consultation.id} documents={fiche.documentsRequerant!} />
+                      </div>
+                    )}
                   </div>
                 )}
 
@@ -1560,7 +1648,12 @@ export default function FormulaireConsultation() {
                     {/* Issue « Sortie » : possibilité de joindre des documents facultatifs */}
                     {v.modeSortie === 'sortie' && !lecture && <PiecesAJoindre facultatif pieces={pieces} onChange={setPieces} />}
 
-                    {v.modeSortie === 'teleconsultation' && (!lecture || editionIssue) && <IssueTelemedecine valeur={tele} onChange={setTele} />}
+                    {v.modeSortie === 'teleconsultation' && (!lecture || editionIssue) && (
+                      <>
+                        <IssueTelemedecine valeur={tele} onChange={setTele} />
+                        <PiecesAJoindre facultatif pieces={pieces} onChange={setPieces} />
+                      </>
+                    )}
 
                     {/* Référence du patient (interne / externe), infirmier·ère comme médecin */}
                     {v.modeSortie === 'envoi-medecin' && (!lecture || editionIssue) && (
@@ -1704,15 +1797,7 @@ export default function FormulaireConsultation() {
                   <div className={s.etapeResultat}>
                       <motion.div className={s.champsResultat} initial={{ opacity: 0, y: 8 }} animate={{ opacity: 1, y: 0 }}>
                         <label className={s.champ}>
-                          <span>
-                            Avis / conclusion <em className={s.requis}>*</em>
-                          </span>
-                          <textarea rows={4} maxLength={10000} value={avisResultat} onChange={(e) => setAvisResultat(e.target.value)} placeholder="Votre avis d’expert sur le cas présenté…" />
-                        </label>
-                        <label className={s.champ}>
-                          <span>
-                            Consignes au requérant <small className={s.facultatif}>(facultatif)</small>
-                          </span>
+                          <span>Consignes au requérant</span>
                           <textarea
                             rows={4}
                             maxLength={10000}
@@ -1720,6 +1805,12 @@ export default function FormulaireConsultation() {
                             onChange={(e) => setConsignesResultat(e.target.value)}
                             placeholder="Ce que le requérant doit faire : traitement à donner, examens à demander, surveillance, orientation, quand recontacter…"
                           />
+                        </label>
+                        <label className={s.champ}>
+                          <span>
+                            Avis / conclusion <small className={s.facultatif}>(facultatif)</small>
+                          </span>
+                          <textarea rows={4} maxLength={10000} value={avisResultat} onChange={(e) => setAvisResultat(e.target.value)} placeholder="Votre avis d’expert sur le cas présenté…" />
                         </label>
                         <PiecesAJoindre pieces={piecesResultat} onChange={setPiecesResultat} facultatif />
                       </motion.div>
@@ -1846,12 +1937,19 @@ export default function FormulaireConsultation() {
 
           {/* Consultation terminée : suite donnée (à qui, quand, état) */}
           {/* Télé-expertise reçue : la saisie de la consultation du demandeur est reprise, modifiable */}
-          {!lecture && fiche.repriseExpertise && (
+          {fiche.expertiseRecue && (
             <div className={s.noteInfirmier}>
               <span>
-                <FaUserMd aria-hidden="true" /> Télé-expertise demandée par {fiche.repriseExpertise.par ?? 'le demandeur'}
+                <FaUserMd aria-hidden="true" /> Télé-expertise demandée{fiche.repriseExpertise?.par ? ` par ${fiche.repriseExpertise.par}` : ''}
               </span>
-              <p>Ce qu’il a renseigné lors de sa consultation (anamnèse, constantes, examen, diagnostic, prescriptions…) est repris dans le formulaire : vous pouvez tout modifier.</p>
+              {!lecture && fiche.repriseExpertise && (
+                <p>Ce qu’il a renseigné lors de sa consultation (anamnèse, constantes, examen, diagnostic, prescriptions…) est repris dans le formulaire : vous pouvez tout modifier.</p>
+              )}
+              {!infirmier && (
+                <Link to={`/medecin/referes/${fiche.expertiseRecue.origineId}/resume`} className={s.lienResultat}>
+                  <FaFilePdf aria-hidden="true" /> Voir le résumé (PDF)
+                </Link>
+              )}
             </div>
           )}
 
@@ -1864,7 +1962,7 @@ export default function FormulaireConsultation() {
               {!lecture && fiche.repriseReference.saisieReprise && (
                 <p>Ce que l’infirmier·ère a renseigné (anamnèse, constantes, examen, diagnostic, prescriptions…) est repris dans le formulaire : vous pouvez tout modifier.</p>
               )}
-              <Link to={`/medecin/consultations/reference/${fiche.repriseReference.referenceId}`} className={s.lienResultat}>
+              <Link to={`${infirmier ? '/infirmier' : '/medecin'}/consultations/reference/${fiche.repriseReference.referenceId}`} className={s.lienResultat}>
                 <FaFileDownload aria-hidden="true" /> Voir la fiche de référence
               </Link>
             </div>
@@ -1882,10 +1980,25 @@ export default function FormulaireConsultation() {
           {lecture && fiche.suite && <SuiteDonnee suite={fiche.suite} consultationId={Number(id)} />}
 
 
-          {/* Documents joints à la consultation (sortie ou référence interne / externe) */}
-          {lecture && (fiche.valeurs.modeSortie === 'sortie' || fiche.valeurs.modeSortie === 'refere-interne' || fiche.valeurs.modeSortie === 'refere-externe') && (
-            <DocumentsReference consultationId={fiche.consultation.id} documents={references} onChange={setReferences} />
+          {/* Images et documents joints par le requérant (télé-expertise, téléconsultation, référence) */}
+          {(fiche.documentsRequerant?.length ?? 0) > 0 && (
+            <DocumentsRequerant consultationId={fiche.consultation.id} documents={fiche.documentsRequerant!} />
           )}
+
+          {/* Documents joints à la consultation (sortie, téléconsultation ou référence interne / externe) */}
+          {lecture &&
+            (fiche.valeurs.modeSortie === 'sortie' ||
+              fiche.valeurs.modeSortie === 'refere-interne' ||
+              fiche.valeurs.modeSortie === 'refere-externe' ||
+              fiche.valeurs.modeSortie === 'teleconsultation' ||
+              fiche.valeurs.modeSortie === 'envoi-medecin') && (
+              <DocumentsReference
+                consultationId={fiche.consultation.id}
+                documents={references}
+                onChange={setReferences}
+                onVerifierAvantAction={fiche.compteService ? executerAvecVerification : undefined}
+              />
+            )}
 
           {/* Documents à télécharger (consultation terminée) */}
           {lecture && (
@@ -1979,6 +2092,18 @@ export default function FormulaireConsultation() {
         enCours={envoi}
         onConfirmer={terminer}
         onAnnuler={() => setConfirmation(false)}
+      />
+
+      <VerificationPersonnel
+        ouvert={!!verifEnAttente}
+        titre={verifEnAttente?.titre}
+        onVerifier={(identite) => api.verifierPersonnel(fiche.consultation.id, identite)}
+        onValide={(identite) => {
+          const suite = verifEnAttente?.suite;
+          setVerifEnAttente(null);
+          void suite?.(identite);
+        }}
+        onFermer={() => setVerifEnAttente(null)}
       />
     </div>
   );

@@ -8,6 +8,7 @@ import {
   FaEdit,
   FaFileMedical,
   FaHospital,
+  FaLock,
   FaMapMarkerAlt,
   FaNotesMedical,
   FaPaperclip,
@@ -25,11 +26,12 @@ import {
 } from 'react-icons/fa';
 import { Link, useNavigate, useParams } from 'react-router-dom';
 import ModifierPatient from '../../Accueil/ModifierPatient';
+import VerificationPersonnel from '../../../../components/VerificationPersonnel';
 import CompleterPrescriptions from './CompleterPrescriptions';
 import { alerte, messageErreur } from '../../../../services/alertes';
 import { apiAgent, uploadUrl, type EspaceAgent } from '../../../../services/api';
 import c from '../../../../styles/espace.module.css';
-import type { DossierMedical as Dossier, InterventionDossier } from '../../../../types';
+import type { DossierMedical as Dossier, InterventionDossier, PersonnelConsultant } from '../../../../types';
 import s from './DossierMedical.module.css';
 import { age, CONSTANTES, dateHeure, initiales } from './outils';
 
@@ -48,24 +50,55 @@ export default function DossierMedical({ espace = 'infirmier' }: { espace?: Espa
   const [ouverte, setOuverte] = useState<number | null>(null);
   const [imgErreur, setImgErreur] = useState(false);
   const [miseAJour, setMiseAJour] = useState(false);
-  const [interventionAjout, setInterventionAjout] = useState<InterventionDossier | null>(null);
+  const [interventionAjout, setInterventionAjout] = useState<{ intervention: InterventionDossier; identite: PersonnelConsultant | null } | null>(null);
   const [bilanEdition, setBilanEdition] = useState<{
     id: number;
     motif: string;
     examenPhysique: string;
     diagnostic: string;
     focus?: 'motif' | 'examenPhysique' | 'diagnostic';
+    identite: PersonnelConsultant | null;
+  } | null>(null);
+  const [verifEnAttente, setVerifEnAttente] = useState<{
+    consultationId: number;
+    titre: string;
+    suite: (identite: PersonnelConsultant) => void;
   } | null>(null);
   const [envoiBilan, setEnvoiBilan] = useState(false);
   const [rechargement, setRechargement] = useState(0);
 
+  const executerAvecVerification = (consultationId: number, titre: string, action: (identite: PersonnelConsultant | null) => void) => {
+    if (dossier?.compteService) {
+      setVerifEnAttente({ consultationId, titre, suite: (identite) => action(identite) });
+      return;
+    }
+    action(null);
+  };
+
   const ouvrirEditionBilan = (it: InterventionDossier, focus?: 'motif' | 'examenPhysique' | 'diagnostic') => {
-    setBilanEdition({
-      id: it.id,
-      motif: it.motif === 'Non renseigné' ? '' : it.motif,
-      examenPhysique: it.examenPhysique ?? '',
-      diagnostic: it.diagnostic ?? '',
-      focus,
+    if (it.modifiable === false) {
+      alerte.attention('Cette consultation date de plus de 24 heures et ne peut plus être modifiée.');
+      return;
+    }
+    executerAvecVerification(it.id, 'Modifier le bilan médical', (identite) => {
+      setBilanEdition({
+        id: it.id,
+        motif: it.motif === 'Non renseigné' ? '' : it.motif,
+        examenPhysique: it.examenPhysique ?? '',
+        diagnostic: it.diagnostic ?? '',
+        focus,
+        identite,
+      });
+    });
+  };
+
+  const ouvrirAjoutPrescriptions = (it: InterventionDossier) => {
+    if (it.modifiable === false) {
+      alerte.attention('Cette consultation date de plus de 24 heures et ne peut plus être modifiée.');
+      return;
+    }
+    executerAvecVerification(it.id, 'Ajouter des prescriptions ou documents', (identite) => {
+      setInterventionAjout({ intervention: it, identite });
     });
   };
 
@@ -77,11 +110,16 @@ export default function DossierMedical({ espace = 'infirmier' }: { espace?: Espa
     }
     setEnvoiBilan(true);
     try {
-      const r = await apiAgent(espace).patients.modifierBilan(patientId, bilanEdition.id, {
-        motif: bilanEdition.motif.trim(),
-        examenPhysique: bilanEdition.examenPhysique.trim() || null,
-        diagnostic: bilanEdition.diagnostic.trim() || null,
-      });
+      const r = await apiAgent(espace).patients.modifierBilan(
+        patientId,
+        bilanEdition.id,
+        {
+          motif: bilanEdition.motif.trim(),
+          examenPhysique: bilanEdition.examenPhysique.trim() || null,
+          diagnostic: bilanEdition.diagnostic.trim() || null,
+        },
+        bilanEdition.identite,
+      );
       alerte.succes(r.message);
       setBilanEdition(null);
       setRechargement((x) => x + 1);
@@ -254,6 +292,7 @@ export default function DossierMedical({ espace = 'infirmier' }: { espace?: Espa
           <ol className={s.frise}>
             {filtrees.map((it, i) => {
               const ouvert = ouverte === it.id;
+              const modifiable = it.modifiable !== false;
               return (
                 <motion.li key={it.id} className={`${s.intervention} ${ouvert ? s.interventionOuverte : ''}`} initial={{ opacity: 0, y: 8 }} animate={{ opacity: 1, y: 0 }} transition={{ delay: Math.min(i, 10) * 0.04 }}>
                   <button type="button" className={s.ligne} onClick={() => setOuverte(ouvert ? null : it.id)} aria-expanded={ouvert}>
@@ -325,15 +364,21 @@ export default function DossierMedical({ espace = 'infirmier' }: { espace?: Espa
                               <h3>
                                 <FaNotesMedical aria-hidden="true" /> Bilan médical & diagnostic
                               </h3>
-                              {bilanEdition?.id !== it.id && (
-                                <button
-                                  type="button"
-                                  className={s.boutonCompleter}
-                                  onClick={() => ouvrirEditionBilan(it, 'motif')}
-                                  title="Modifier le motif, l'examen physique et le diagnostic"
-                                >
-                                  <FaEdit aria-hidden="true" /> Modifier
-                                </button>
+                              {modifiable ? (
+                                bilanEdition?.id !== it.id && (
+                                  <button
+                                    type="button"
+                                    className={s.boutonCompleter}
+                                    onClick={() => ouvrirEditionBilan(it, 'motif')}
+                                    title="Modifier le motif, l'examen physique et le diagnostic"
+                                  >
+                                    <FaEdit aria-hidden="true" /> Modifier
+                                  </button>
+                                )
+                              ) : (
+                                <span className={s.verrouille} title="Les consultations de plus de 24 heures ne peuvent plus être modifiées">
+                                  <FaLock aria-hidden="true" /> Verrouillée (&gt; 24h)
+                                </span>
                               )}
                             </div>
 
@@ -383,27 +428,33 @@ export default function DossierMedical({ espace = 'infirmier' }: { espace?: Espa
                                 <div>
                                   <dt className={s.bilanEnteteChamp}>
                                     <span>Motif</span>
-                                    <button type="button" className={s.boutonChampEdit} onClick={() => ouvrirEditionBilan(it, 'motif')} title="Modifier le motif">
-                                      <FaEdit aria-hidden="true" /> Modifier
-                                    </button>
+                                    {modifiable && (
+                                      <button type="button" className={s.boutonChampEdit} onClick={() => ouvrirEditionBilan(it, 'motif')} title="Modifier le motif">
+                                        <FaEdit aria-hidden="true" /> Modifier
+                                      </button>
+                                    )}
                                   </dt>
                                   <dd>{it.motif}</dd>
                                 </div>
                                 <div>
                                   <dt className={s.bilanEnteteChamp}>
                                     <span>Examen physique</span>
-                                    <button type="button" className={s.boutonChampEdit} onClick={() => ouvrirEditionBilan(it, 'examenPhysique')} title="Modifier l'examen physique">
-                                      <FaEdit aria-hidden="true" /> Modifier
-                                    </button>
+                                    {modifiable && (
+                                      <button type="button" className={s.boutonChampEdit} onClick={() => ouvrirEditionBilan(it, 'examenPhysique')} title="Modifier l'examen physique">
+                                        <FaEdit aria-hidden="true" /> Modifier
+                                      </button>
+                                    )}
                                   </dt>
                                   <dd>{it.examenPhysique ?? 'Non renseigné'}</dd>
                                 </div>
                                 <div>
                                   <dt className={s.bilanEnteteChamp}>
                                     <span>Diagnostic retenu</span>
-                                    <button type="button" className={s.boutonChampEdit} onClick={() => ouvrirEditionBilan(it, 'diagnostic')} title="Modifier le diagnostic">
-                                      <FaEdit aria-hidden="true" /> Modifier
-                                    </button>
+                                    {modifiable && (
+                                      <button type="button" className={s.boutonChampEdit} onClick={() => ouvrirEditionBilan(it, 'diagnostic')} title="Modifier le diagnostic">
+                                        <FaEdit aria-hidden="true" /> Modifier
+                                      </button>
+                                    )}
                                   </dt>
                                   <dd>{it.diagnostic ?? 'Aucun diagnostic spécifique enregistré'}</dd>
                                 </div>
@@ -437,14 +488,20 @@ export default function DossierMedical({ espace = 'infirmier' }: { espace?: Espa
                               <h3>
                                 <FaPills aria-hidden="true" /> Prescriptions & documents
                               </h3>
-                              <button
-                                type="button"
-                                className={s.boutonCompleter}
-                                onClick={() => setInterventionAjout(it)}
-                                title="Ajouter un document ou une prescription pour cette intervention"
-                              >
-                                <FaPlus aria-hidden="true" /> Ajouter
-                              </button>
+                              {modifiable ? (
+                                <button
+                                  type="button"
+                                  className={s.boutonCompleter}
+                                  onClick={() => ouvrirAjoutPrescriptions(it)}
+                                  title="Ajouter un document ou une prescription pour cette intervention"
+                                >
+                                  <FaPlus aria-hidden="true" /> Ajouter
+                                </button>
+                              ) : (
+                                <span className={s.verrouille} title="Les consultations de plus de 24 heures ne peuvent plus être modifiées">
+                                  <FaLock aria-hidden="true" /> Verrouillée (&gt; 24h)
+                                </span>
+                              )}
                             </div>
                             {it.ordonnances.length === 0 ? (
                               <p className={s.note}>Aucune ordonnance émise lors de cette intervention.</p>
@@ -517,7 +574,8 @@ export default function DossierMedical({ espace = 'infirmier' }: { espace?: Espa
         <CompleterPrescriptions
           espace={espace}
           patientId={patient.id}
-          intervention={interventionAjout}
+          intervention={interventionAjout.intervention}
+          identite={interventionAjout.identite}
           onFermer={() => setInterventionAjout(null)}
           onEnregistre={() => {
             setInterventionAjout(null);
@@ -525,6 +583,19 @@ export default function DossierMedical({ espace = 'infirmier' }: { espace?: Espa
           }}
         />
       )}
+      <VerificationPersonnel
+        ouvert={!!verifEnAttente}
+        titre={verifEnAttente?.titre}
+        onVerifier={(identite) =>
+          apiAgent(espace).patients.verifierPersonnelParcours(patient.id, verifEnAttente!.consultationId, identite)
+        }
+        onValide={(identite) => {
+          const suite = verifEnAttente?.suite;
+          setVerifEnAttente(null);
+          suite?.(identite);
+        }}
+        onFermer={() => setVerifEnAttente(null)}
+      />
     </div>
   );
 }

@@ -73,6 +73,46 @@ export function calculerAgeDepuisDate(iso: string): { age: string; unite: UniteA
   return jours >= 0 ? { age: String(jours), unite: 'jours' } : { age: '', unite: 'ans' };
 }
 
+/** Format 4-5 / 1-2 / 1-2 / 4-5 alphanumérique (ex. 00000/XX/00/00000) : utilisé pour ID PVVIH et Code dépistage client */
+export const REGEX_CODE_5225 = /^[A-Z0-9]{4,5}\/[A-Z0-9]{1,2}\/[A-Z0-9]{1,2}\/[A-Z0-9]{4,5}$/;
+
+export function formaterCode5225(v: string, precedent: string): string {
+  const MAX = [5, 2, 2, 5] as const;
+  const effacement = v.length < precedent.length;
+  const propre = v.toUpperCase().replace(/[^A-Z0-9/]/g, '');
+
+  const segmentsBruts = propre.split('/');
+  const blocs: string[] = [''];
+
+  for (let i = 0; i < segmentsBruts.length; i++) {
+    let seg = segmentsBruts[i];
+    let idx = blocs.length - 1;
+    while (seg.length > 0 && idx < MAX.length) {
+      const cap = MAX[idx] - blocs[idx].length;
+      if (cap > 0) {
+        blocs[idx] += seg.slice(0, cap);
+        seg = seg.slice(cap);
+      }
+      if (seg.length > 0 && idx < MAX.length - 1) {
+        blocs.push('');
+        idx++;
+      } else {
+        break;
+      }
+    }
+    if (i < segmentsBruts.length - 1 && blocs.length < MAX.length && blocs[blocs.length - 1].length > 0) {
+      blocs.push('');
+    }
+  }
+
+  let out = blocs.join('/');
+  const dernier = blocs.length - 1;
+  if (!effacement && dernier < MAX.length - 1 && blocs[dernier].length === MAX[dernier]) {
+    out += '/';
+  }
+  return out;
+}
+
 /**
  */
 export default function InscrirePatient({ espace = 'infirmier' }: { espace?: EspaceAgent } = {}) {
@@ -94,7 +134,7 @@ export default function InscrirePatient({ espace = 'infirmier' }: { espace?: Esp
   const [dateNaissance, setDateNaissance] = useState('');
   const [lieuNaissance, setLieuNaissance] = useState<number | null>(null);
   const pays = "Côte d'Ivoire"; // champ grisé (non modifiable)
-  const [situation, setSituation] = useState('celibataire'); // Célibataire par défaut
+  const [situation, setSituation] = useState(''); // aucune sélection par défaut (facultatif)
   const [profession, setProfession] = useState('');
   /** Âge saisi quand la date de naissance est inconnue (en ans, mois ou jours) */
   const [age, setAge] = useState('');
@@ -137,39 +177,19 @@ export default function InscrirePatient({ espace = 'infirmier' }: { espace?: Esp
       .catch((e) => alerte.echec(`Impossible de charger le formulaire : ${messageErreur(e)}`));
   }, []);
 
-  const formatPvvih = (v: string, precedent: string) => {
-    const brut = v.toUpperCase().replace(/[^A-Z0-9]/g, '');
-    const effacement = v.length < precedent.length;
-    const net = effacement && precedent.endsWith('/') && v === precedent.slice(0, -1) ? brut.slice(0, -1) : brut;
-    const b1 = net.slice(0, 4);
-    const b2 = net.slice(4, 5);
-    const b3 = net.slice(5, 7);
-    const b4 = net.slice(7, 13);
-    let out = b1;
-    if (b1.length === 4 && (!effacement || b2.length > 0)) out += '/';
-    out += b2;
-    if (b2.length === 1 && (!effacement || b3.length > 0)) out += '/';
-    out += b3;
-    if (b3.length === 2 && (!effacement || b4.length > 0)) out += '/';
-    out += b4;
-    return out;
-  };
-  const regexPvvih = /^[A-Z0-9]+\/[A-Z0-9]+\/[A-Z0-9]+\/[A-Z0-9]+$/;
-
   const tel = (v: string) => v.replace(/\D/g, '').slice(0, 10);
   const erreurs: Record<string, { etape: number; message: string; ko: boolean }> = {
     idPvvih: {
       etape: 1,
       message: !idPvvih.trim()
         ? "L'ID PVVIH est obligatoire."
-        : "Format d'ID PVVIH invalide (ex. 0000/X/00/000).",
-      ko: vihSida && !regexPvvih.test(idPvvih.trim().toUpperCase()),
+        : "Format d'ID PVVIH invalide (4 à 5 car. / 1 à 2 car. / 1 à 2 car. / 4 à 5 car.).",
+      ko: vihSida && !REGEX_CODE_5225.test(idPvvih.trim().toUpperCase()),
     },
     nom: { etape: 1, message: 'Le nom est obligatoire.', ko: !vihSida && !nom.trim() },
     prenom: { etape: 1, message: 'Le prénom est obligatoire.', ko: !vihSida && !prenom.trim() },
     genre: { etape: 1, message: 'Choisissez le sexe du patient.', ko: !genre },
     dateNaissance: { etape: 1, message: 'La date de naissance est obligatoire.', ko: !dateNaissance },
-    situation: { etape: 1, message: 'Choisissez la situation matrimoniale.', ko: !situation },
     telephone: { etape: 2, message: 'Le téléphone doit contenir 10 chiffres.', ko: !/^\d{10}$/.test(telephone) },
     contact2: { etape: 2, message: 'Le 2e contact doit contenir 10 chiffres.', ko: !!contact2 && !/^\d{10}$/.test(contact2) },
     email: { etape: 2, message: 'Adresse email invalide.', ko: !!email.trim() && !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email.trim()) },
@@ -212,7 +232,7 @@ export default function InscrirePatient({ espace = 'infirmier' }: { espace?: Esp
         lieuNaissance: lieuNaissance ?? undefined,
         residence: residence ?? undefined,
         pays: pays.trim(),
-        situationMatrimoniale: situation,
+        situationMatrimoniale: situation || undefined,
         telephone,
         telephonePartage: telephonePartage || undefined,
         contact2: contact2 || undefined,
@@ -321,10 +341,10 @@ export default function InscrirePatient({ espace = 'infirmier' }: { espace?: Esp
                         </label>
                         <input
                           id="id-pvvih"
-                          maxLength={100}
-                          placeholder="Ex. 0000/X/00/000"
+                          maxLength={17}
+                          placeholder="Ex. 00000/XX/00/00000"
                           value={idPvvih}
-                          onChange={(e) => setIdPvvih((prev) => formatPvvih(e.target.value, prev))}
+                          onChange={(e) => setIdPvvih((prev) => formaterCode5225(e.target.value, prev))}
                           autoFocus
                         />
                       </div>
@@ -393,13 +413,20 @@ export default function InscrirePatient({ espace = 'infirmier' }: { espace?: Esp
                     <label htmlFor="pays">Pays</label>
                     <input id="pays" value={pays} disabled title="Pays par défaut" />
                   </div>
-                  <div className={`${s.champ} ${s.large2} ${ko('situation') ? s.invalide : ''}`}>
+                  <div className={`${s.champ} ${s.large2}`}>
                     <span className={s.etiquette}>
-                      Situation matrimoniale <span className={s.requis}>*</span>
+                      Situation matrimoniale <span className={s.facultatif}>(facultatif)</span>
                     </span>
                     <div className={s.choix} role="radiogroup" aria-label="Situation matrimoniale">
                       {SITUATIONS.map((x) => (
-                        <button key={x.id} type="button" role="radio" aria-checked={situation === x.id} className={`${s.option} ${situation === x.id ? s.optionActive : ''}`} onClick={() => setSituation(x.id)}>
+                        <button
+                          key={x.id}
+                          type="button"
+                          role="radio"
+                          aria-checked={situation === x.id}
+                          className={`${s.option} ${situation === x.id ? s.optionActive : ''}`}
+                          onClick={() => setSituation((cur) => (cur === x.id ? '' : x.id))}
+                        >
                           {x.libelle}
                         </button>
                       ))}

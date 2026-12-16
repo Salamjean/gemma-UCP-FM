@@ -71,12 +71,16 @@ export function ContenuResultat({
           <span className={`${c.badge} ${dansDelai ? c.badgeOk : s.badgeRetardResultat}`}>{dansDelai ? 'Dans le délai' : 'En retard'}</span>
         )}
       </p>
-      <h3 className={s.sousTitreResultat}>Avis / conclusion</h3>
-      <p className={s.texteResultat}>{avis ?? '—'}</p>
       {conduite && (
         <>
           <h3 className={s.sousTitreResultat}>Consignes au requérant</h3>
           <p className={s.texteResultat}>{conduite}</p>
+        </>
+      )}
+      {avis && (
+        <>
+          <h3 className={s.sousTitreResultat}>Avis / conclusion</h3>
+          <p className={s.texteResultat}>{avis}</p>
         </>
       )}
       <ListeDocumentsResultat documents={documents} telecharger={telecharger} />
@@ -136,8 +140,8 @@ export default function ResultatExpert({ d, onEnvoye, ouvrir }: { d: RefereDetai
     setEnvoi(true);
     try {
       const fd = new FormData();
-      fd.append('avis', avis.trim());
       if (conduite.trim()) fd.append('conduite', conduite.trim());
+      if (avis.trim()) fd.append('avis', avis.trim());
       for (const p of pieces) {
         fd.append('fichiers', p.fichier);
         fd.append('libelles', p.libelle);
@@ -198,17 +202,13 @@ export default function ResultatExpert({ d, onEnvoye, ouvrir }: { d: RefereDetai
           animate={{ opacity: 1, y: 0 }}
           onSubmit={(e) => {
             e.preventDefault();
-            if (!avis.trim()) return void alerte.attention('L’avis / la conclusion est obligatoire.');
+            if (!conduite.trim() && !avis.trim() && pieces.length === 0) {
+              return void alerte.attention('Veuillez renseigner les consignes au requérant, un avis ou joindre au moins un document.');
+            }
             setConfirmation(true);
           }}
           noValidate
         >
-          <label className={s.champResultat}>
-            <span>
-              Avis / conclusion <em>*</em>
-            </span>
-            <textarea rows={4} maxLength={10000} value={avis} onChange={(e) => setAvis(e.target.value)} placeholder="Votre avis d’expert sur le cas présenté…" autoFocus />
-          </label>
           <label className={s.champResultat}>
             <span>Consignes au requérant</span>
             <textarea
@@ -217,7 +217,12 @@ export default function ResultatExpert({ d, onEnvoye, ouvrir }: { d: RefereDetai
               value={conduite}
               onChange={(e) => setConduite(e.target.value)}
               placeholder="Ce que le requérant doit faire : traitement à donner, examens à demander, surveillance, orientation, quand recontacter…"
+              autoFocus
             />
+          </label>
+          <label className={s.champResultat}>
+            <span>Avis / conclusion (facultatif)</span>
+            <textarea rows={4} maxLength={10000} value={avis} onChange={(e) => setAvis(e.target.value)} placeholder="Votre avis d’expert sur le cas présenté…" />
           </label>
           <PiecesAJoindre pieces={pieces} onChange={setPieces} facultatif />
           <div className={s.piedResultat}>

@@ -18,20 +18,28 @@ import { DetailDeces, DetailNaissance, EnregistrerDeces, ListeDeces, ListeNaissa
 import * as Hospitalisation from './Hospitalisation';
 import { TableauDeBord } from './TableauDeBord';
 import FicheReference from './Documents/FicheReference';
-import { JoindreResultat, RefereDetail, Referes } from './Referes';
+import { JoindreResultat, RefereDetail, Referes, ResumeExpertise } from './Referes';
+import { Referencement } from './Referencement';
 import { Telemedecine } from './Telemedecine';
 import { ProgrammerTelemedecineMedecin } from './Telemedecine/Programmer';
 import { DocumentExpertiseMedecin, ResultatExpertiseMedecin, ResultatsExpertiseMedecin } from './ResultatsExpertise';
 
-/** Badge du menu : télémédecines attribuées + demandes externes / diffusées au service en attente de prise en charge */
+/** Badge du menu : télémédecines attribuées + téléconsultations et télé-expertises diffusées au service en attente */
 const compterTelemedecines = async () => {
-  const [directes, teleDispo, expDispo, refDispo] = await Promise.all([
+  const [directes, teleDispo, expDispo] = await Promise.all([
     api.doctor.telemedecines('en-attente').then((d) => d.compteurs.enAttente).catch(() => 0),
     api.doctor.teleconsultationsDisponibles().then((l) => l.length).catch(() => 0),
     api.doctor.referes.disponibles().then((l) => l.length).catch(() => 0),
-    api.doctor.referencesDisponibles().then((l) => l.length).catch(() => 0),
   ]);
-  return directes + teleDispo + expDispo + refDispo;
+  return directes + teleDispo + expDispo;
+};
+/** Badge du menu Référencement : références adressées au service + références attribuées en attente */
+const compterReferencements = async () => {
+  const [dispo, recues] = await Promise.all([
+    api.doctor.referencesDisponibles().then((l) => l.length).catch(() => 0),
+    api.doctor.referencesRecues('en-attente').then((d) => d.compteurs.enAttente).catch(() => 0),
+  ]);
+  return dispo + recues;
 };
 /** Badge du menu : résultats d'expertise reçus non lus */
 const compterResultats = () => api.doctor.resultatsExpertise.nonLus().then((r) => r.nonLus);
@@ -72,6 +80,14 @@ export const doctorSpace: RoleSpace = {
       badge: compterTelemedecines,
       // Bouton « Programmer » : recherche du patient puis téléconsultation ou télé-expertise
       hiddenPages: [{ label: 'Programmer', path: 'telemedecine/programmer', element: <ProgrammerTelemedecineMedecin /> }],
+    },
+    // Référencement : demandes dont l'issue est « Référence » (adressées au service ou attribuées au médecin)
+    {
+      label: 'Référencement',
+      icon: FaShareSquare,
+      path: 'referencement',
+      element: <Referencement />,
+      badge: compterReferencements,
     },
     // Consultations : plus de sous-onglets, l'onglet ouvre directement l'historique.
     // Les autres pages restent accessibles par les liens (tableau de bord, formulaire…).
@@ -114,6 +130,8 @@ export const doctorSpace: RoleSpace = {
         { label: 'Référence', path: 'referes/:id', element: <RefereDetail /> },
         // Fin de consultation d'une télé-expertise : l'expert joint son résultat
         { label: 'Joindre la réponse', path: 'referes/:id/resultat', element: <JoindreResultat /> },
+        // Résumé imprimable / PDF de la demande de télé-expertise
+        { label: 'Résumé de télé-expertise', path: 'referes/:id/resume', element: <ResumeExpertise /> },
       ],
     },
     // Déclarations : onglet retiré du menu ; pages gardées (certificat de naissance ouvert depuis le formulaire)

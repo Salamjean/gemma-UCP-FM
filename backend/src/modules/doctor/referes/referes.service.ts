@@ -31,7 +31,7 @@ const SELECT_REFERENCE = `
          pu.name AS patient_nom, pu.prenom AS patient_prenom,
          ou.name AS origine_nom, ou.prenom AS origine_prenom, os.libelle AS origine_service,
          oiu.name AS origine_inf_nom, oiu.prenom AS origine_inf_prenom,
-         h.label AS hopital, h.contact AS hopital_contact,
+         h.label AS hopital, h.contact AS hopital_contact, h.img_url AS hopital_logo,
          rco.diagnostic_retenu, rco.examen_physique,
          o.imc, o.patient_id AS origine_patient_id,
          dest.status AS destination_status, dest.is_urgence AS destination_urgence,
@@ -218,7 +218,7 @@ export class DoctorReferesService {
   /** Fiche de la référence : patient, médecin d'origine, constantes, diagnostic, motif, prescriptions, documents */
   async detail(userId: number, origineId: number) {
     const o = await this.referenceAccessible(userId, origineId);
-    const [prescriptions, examens, docsPrescrits] = await Promise.all([
+    const [prescriptions, examens, docsPrescrits, [cur]] = await Promise.all([
       this.db.query(
         `SELECT dr.name, pr.quantity, pr.dosage, pr.duration FROM ordonnances ord
            JOIN prescriptions pr ON pr.ordonnance_id = ord.id LEFT JOIN drugs dr ON dr.id = pr.drug_id
@@ -234,6 +234,14 @@ export class DoctorReferesService {
          UNION ALL
          SELECT 'arret', code, created_at FROM arret_travails WHERE id = (SELECT MAX(id) FROM arret_travails WHERE consultation_id = ?)`,
         [origineId, origineId, origineId, origineId],
+      ),
+      this.db.query(
+        `SELECT rco.*
+           FROM registres r
+           JOIN registre_consultation_curatives rco ON rco.registre_id = r.id
+          WHERE r.consultation_id = ?
+          ORDER BY r.id DESC, rco.id DESC LIMIT 1`,
+        [origineId],
       ),
     ]);
     return {
@@ -272,21 +280,55 @@ export class DoctorReferesService {
       hopitalCible: texte(o.hopital_cible),
       date: o.created_at,
       code: texte(o.code_consultation) ?? `CONS-${origineId}`,
-      motif: texte(o.motif_consultation),
+      motif: texte(o.motif_consultation) ?? texte(cur?.motif_consultation),
       justification: texte(o.justification),
-      diagnostic: texte(o.diagnostic_retenu),
-      examenPhysique: texte(o.examen_physique),
+      diagnostic: texte(o.diagnostic_retenu) ?? texte(cur?.diagnostic_retenu),
+      autresPathologies: texte(cur?.autre_pathologie_associee),
+      examenPhysique: texte(o.examen_physique) ?? texte(cur?.examen_physique),
       referePar: requerant(o),
       service: texte(o.origine_service),
       hopital: texte(o.hopital),
       hopitalContact: texte(o.hopital_contact),
+      hopitalLogo: texte(o.hopital_logo),
+      expertNom: nom(o.destination_nom, o.destination_prenom)
+        ? `Dr ${String(nom(o.destination_nom, o.destination_prenom)).replace(/^dr\.?\s*/i, '')}`
+        : null,
       constantes: {
-        tension: texte(o.tension_arterielle),
-        temperature: texte(o.temperature),
-        pouls: texte(o.pouls),
-        poids: texte(o.poids),
-        taille: texte(o.taille),
-        saturation: texte(o.saturation_oxygene),
+        tension: texte(cur?.ta) ?? texte(o.tension_arterielle),
+        temperature: texte(cur?.temperature) ?? texte(o.temperature),
+        pouls: texte(cur?.pouls) ?? texte(o.pouls),
+        poids: texte(cur?.poids) ?? texte(o.poids),
+        taille: texte(cur?.taille) ?? texte(o.taille),
+        saturation: texte(cur?.saturation_oxygene) ?? texte(o.saturation_oxygene),
+        imc: texte(cur?.imc) ?? texte(o.imc),
+        glycemieAJeun: texte(cur?.glycemie_a_jeun),
+        frequenceRespiratoire: texte(cur?.frequence_respiratoire),
+      },
+      antecedents: {
+        hta: texte(cur?.hta),
+        alcool: texte(cur?.alcool),
+        tabac: texte(cur?.tabac),
+        drepanocytaire: texte(cur?.drepanocytaire),
+        traitementMedicamenteux: texte(cur?.traitement_medicamenteux),
+        traitementAnterieur: texte(cur?.traitement_medicamenteux_anterieur),
+        antecedentMedical: texte(cur?.antecedent_medical),
+        autreAntecedentMedical: texte(cur?.autre_antecedent_medical),
+        antecedentChirurgical: texte(cur?.antecedent_chirurgical),
+        nomOperation: texte(cur?.nom_operation),
+        autreAntecedentChirurgical: texte(cur?.autre_antecedent_chirurgical),
+        grossesse: texte(cur?.en_cours_de_grossesse),
+        ddr: texte(cur?.ddr),
+        descriptionGrossesse: texte(cur?.description_grossesse),
+      },
+      depistages: {
+        tdrPaludisme: texte(cur?.tdr_paludisme),
+        goutteEpaisse: texte(cur?.goutte_epaise),
+        tuberculose: texte(cur?.tuberculose),
+        cdipPropose: texte(cur?.cdip_propose),
+        cdipRealise: texte(cur?.cdip_realise),
+        codeDepistage: texte(cur?.code_depistage_client),
+        mildaEligible: texte(cur?.milda_enfant_eligible),
+        mildaRemise: texte(cur?.remise_milda_enfant),
       },
       prescriptions: prescriptions.map((x: Ligne) => ({ nom: texte(x.name) ?? '—', quantite: Number(x.quantity ?? 1), posologie: texte(x.dosage), duree: texte(x.duration) })),
       examens: examens.map((x: Ligne) => String(x.nature_examen)),
@@ -382,19 +424,22 @@ export class DoctorReferesService {
    * avis obligatoire, consignes au requérant et documents facultatifs. Envoyé une seule fois ; clôt la télé-expertise.
    * (colonne resultat_conduite : consignes au requérant)
    */
-  async envoyerResultat(userId: number, origineId: number, avis: string, conduite: string | undefined, fichiers: Express.Multer.File[], libelles: string[]) {
+  async envoyerResultat(userId: number, origineId: number, avis: string | undefined, conduite: string | undefined, fichiers: Express.Multer.File[], libelles: string[]) {
     const o = await this.referenceAccessible(userId, origineId);
     if (!o.pour_moi) throw new ForbiddenException('Seul le médecin sollicité peut joindre la réponse de cette télé-expertise.');
     if (o.resultat_le) throw new ConflictException('La réponse de cette télé-expertise a déjà été envoyée.');
     const texteAvis = (avis ?? '').trim();
-    if (!texteAvis) throw new BadRequestException('L’avis / la conclusion est obligatoire.');
-    if (texteAvis.length > 10000 || (conduite ?? '').length > 10000) throw new BadRequestException('Texte trop long (10 000 caractères maximum).');
+    const texteConduite = (conduite ?? '').trim();
+    if (!texteConduite && !texteAvis && !fichiers.length) {
+      throw new BadRequestException('Veuillez renseigner les consignes au requérant, un avis ou joindre au moins un document.');
+    }
+    if (texteAvis.length > 10000 || texteConduite.length > 10000) throw new BadRequestException('Texte trop long (10 000 caractères maximum).');
     if (fichiers.length) verifierDocuments(fichiers, libelles);
 
     // Envoi unique (InnoDB) : posé avant les fichiers, retiré si l'enregistrement des fichiers échoue
     const pose = await this.db.query(
       'UPDATE fm_references SET resultat_avis = ?, resultat_conduite = ?, resultat_le = UTC_TIMESTAMP(), resultat_par = ?, updated_at = UTC_TIMESTAMP() WHERE id = ? AND resultat_le IS NULL',
-      [texteAvis, (conduite ?? '').trim() || null, o.moi_id, o.reference_id],
+      [texteAvis || null, texteConduite || null, o.moi_id, o.reference_id],
     );
     if (Number(pose.affectedRows) !== 1) throw new ConflictException('La réponse de cette télé-expertise a déjà été envoyée.');
     try {

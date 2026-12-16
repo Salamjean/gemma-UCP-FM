@@ -89,6 +89,7 @@ import type {
   ExpertiseDisponible,
   TeleconsultationDisponible,
   ReferenceDisponible,
+  DoctorReferencesRecues,
   FicheReference,
   DoctorReferes,
   AccesAppelVideo,
@@ -114,6 +115,7 @@ import type {
   TableauRegulation,
   ResultatExpertiseItem,
   ResultatExpertiseDetail,
+  PersonnelConsultant,
 } from '../types';
 import { hopitalOuvertId } from './contexteHopital';
 import { tokenStorage } from './token';
@@ -141,6 +143,16 @@ export const setUnauthorizedHandler = (handler: (() => void) | null) => {
 const enteteHopital = (path: string): Record<string, string> => {
   const id = hopitalOuvertId();
   return id !== null && path.startsWith('/hospital/') ? { 'X-Hopital-Id': String(id) } : {};
+};
+
+/** En-têtes d'identité du personnel consultant (compte de service) */
+const entetesPersonnel = (identite?: PersonnelConsultant | null): Record<string, string> => {
+  if (!identite) return {};
+  return {
+    'X-Personnel-Matricule': encodeURIComponent(identite.matricule.trim()),
+    'X-Personnel-Contact': encodeURIComponent(identite.contact.trim()),
+    'X-Personnel-Nom': encodeURIComponent(identite.nomPrenoms.trim()),
+  };
 };
 
 /** Messages affichés à la place des erreurs techniques du réseau (« Failed to fetch », 502…) */
@@ -288,6 +300,12 @@ const agentSante = (prefixe: 'infirmier' | 'doctor' | 'regulateur') => ({
     /** Charger un fichier joint en Blob pour l'aperçu (PDF / image) */
     apercuFichierParcours: (id: number, consultationId: number, docId: string) =>
       lireBlob(`/${prefixe}/patients/${id}/parcours/${consultationId}/fichiers/${encodeURIComponent(docId)}?apercu=1`),
+    /** Vérifier l'identité du personnel consultant (compte de service) avant modification dans le dossier */
+    verifierPersonnelParcours: (id: number, consultationId: number, identite: PersonnelConsultant) =>
+      request<{ success: boolean; message: string }>(`/${prefixe}/patients/${id}/parcours/${consultationId}/verifier-personnel`, {
+        method: 'POST',
+        body: JSON.stringify(identite),
+      }),
     /** Compléter les prescriptions d'une consultation depuis le dossier médical */
     completerPrescriptions: (
       id: number,
@@ -297,21 +315,30 @@ const agentSante = (prefixe: 'infirmier' | 'doctor' | 'regulateur') => ({
         examens?: string[];
         arret?: { dateDebut: string; dateFin: string; nbJour: number };
       },
+      identite?: PersonnelConsultant | null,
     ) =>
       request<{ success: boolean; message: string }>(`/${prefixe}/patients/${id}/parcours/${consultationId}/prescriptions`, {
         method: 'POST',
+        headers: entetesPersonnel(identite),
         body: JSON.stringify(payload),
       }),
     /** Ajouter des fichiers joints à une consultation depuis le dossier médical */
-    ajouterFichiersParcours: (id: number, consultationId: number, data: FormData) =>
+    ajouterFichiersParcours: (id: number, consultationId: number, data: FormData, identite?: PersonnelConsultant | null) =>
       request<{ success: boolean; message: string }>(`/${prefixe}/patients/${id}/parcours/${consultationId}/fichiers`, {
         method: 'POST',
+        headers: entetesPersonnel(identite),
         body: data,
       }),
     /** Modifier le bilan médical (motif, examen physique, diagnostic) d'une consultation depuis le dossier médical */
-    modifierBilan: (id: number, consultationId: number, payload: { motif: string; examenPhysique?: string | null; diagnostic?: string | null }) =>
+    modifierBilan: (
+      id: number,
+      consultationId: number,
+      payload: { motif: string; examenPhysique?: string | null; diagnostic?: string | null },
+      identite?: PersonnelConsultant | null,
+    ) =>
       request<{ success: boolean; message: string }>(`/${prefixe}/patients/${id}/parcours/${consultationId}/bilan`, {
         method: 'PUT',
+        headers: entetesPersonnel(identite),
         body: JSON.stringify(payload),
       }),
     modifier: (id: number, data: MiseAJourPatientSaisie) =>
@@ -362,17 +389,37 @@ const formulaireConsultation = (racine: string) => ({
     request<{ id: number; nom: string; specialite: string; creneau?: string | null }[]>(`${racine}/teleconsultation-medecins/${hospitalId}${qs({ date, heure })}`),
   /** Documents joints à une référence (interne / externe) */
   references: {
-    ajouter: (id: number, data: FormData) =>
-      request<{ success: boolean; message: string; documents: DocumentReference[] }>(`${racine}/${id}/references`, { method: 'POST', body: data }),
+    ajouter: (id: number, data: FormData, identite?: PersonnelConsultant | null) =>
+      request<{ success: boolean; message: string; documents: DocumentReference[] }>(`${racine}/${id}/references`, {
+        method: 'POST',
+        headers: entetesPersonnel(identite),
+        body: data,
+      }),
     telecharger: (id: number, docId: string, nom: string) => telecharger(`${racine}/${id}/references/${docId}`, nom),
-    supprimer: (id: number, docId: string) => request<{ success: boolean; message: string }>(`${racine}/${id}/references/${docId}`, { method: 'DELETE' }),
+    supprimer: (id: number, docId: string, identite?: PersonnelConsultant | null) =>
+      request<{ success: boolean; message: string }>(`${racine}/${id}/references/${docId}`, {
+        method: 'DELETE',
+        headers: entetesPersonnel(identite),
+      }),
   },
+  /** Aperçu et téléchargement des images / documents joints par le requérant (télémédecine / référence) */
+  apercuDocumentRequerant: (id: number, docId: string) =>
+    lireBlob(`${racine}/${id}/documents-requerant/${encodeURIComponent(docId)}?apercu=1`),
+  telechargerDocumentRequerant: (id: number, docId: string, nom: string) =>
+    telecharger(`${racine}/${id}/documents-requerant/${encodeURIComponent(docId)}`, nom),
   /** « Consulter » puis sortie sans issue : la consultation (vierge) est supprimée, comme si de rien n'était */
   annuler: (id: number) => request<{ success: boolean; message: string }>(`${racine}/${id}/annuler`, { method: 'DELETE' }),
+  /** Vérifier l'identité du personnel consultant (compte de service) avant modification depuis l'historique */
+  verifierPersonnel: (id: number, identite: PersonnelConsultant) =>
+    request<{ success: boolean; message: string }>(`${racine}/${id}/verifier-personnel`, {
+      method: 'POST',
+      body: JSON.stringify(identite),
+    }),
   /** Modification ultérieure de l'issue d'une consultation terminée (télé-expertise, référence ou téléconsultation) */
-  modifierIssue: (id: number, corps: Record<string, unknown>) =>
+  modifierIssue: (id: number, corps: Record<string, unknown>, identite?: PersonnelConsultant | null) =>
     request<{ success: boolean; message: string; consultationSuivante?: number | null; referencePatient?: { id: number; code: string } | null }>(`${racine}/${id}/issue`, {
       method: 'POST',
+      headers: entetesPersonnel(identite),
       body: JSON.stringify(corps),
     }),
   /** Infirmier·ère : « Envoyer au médecin » — consultation non terminée, passée au médecin avec la saisie */
@@ -425,6 +472,18 @@ export const apiResultatsExpertise = (espace: 'medecin' | 'infirmier'): ApiResul
 export const apiFormulaireConsultation = (espace: 'medecin' | 'infirmier'): ApiFormulaireConsultation =>
   espace === 'infirmier' ? formulaireConsultation('/infirmier/consultations-medicales') : api.doctor.consultations;
 
+/** API de l'onglet Référencement (médecin ou infirmier·ère) */
+export const apiReferencement = (espace: 'medecin' | 'infirmier') => {
+  const racine = espace === 'infirmier' ? '/infirmier/consultations-medicales' : '/doctor/consultations';
+  return {
+    disponibles: () => request<ReferenceDisponible[]>(`${racine}/references-patient/disponibles`),
+    recues: (filtre = 'en-attente') =>
+      request<DoctorReferencesRecues>(`${racine}/references-patient/recues?filtre=${encodeURIComponent(filtre)}`),
+    prendre: (referenceId: number) =>
+      request<{ success: boolean; message: string; consultationId: number }>(`${racine}/references-patient/${referenceId}/prendre`, { method: 'POST' }),
+  };
+};
+
 export type EspaceAgent = 'infirmier' | 'medecin' | 'regulateur';
 export const apiAgent = (espace: EspaceAgent) => agentSante(espace === 'medecin' ? 'doctor' : espace === 'regulateur' ? 'regulateur' : 'infirmier');
 
@@ -474,6 +533,9 @@ export const api = {
     telemedecines: (filtre = 'en-attente') => request<DoctorTelemedecines>(`/doctor/telemedecines?filtre=${filtre}`),
     /** Patients référés à mon service (sans médecin choisi), à prendre en charge */
     referencesDisponibles: () => request<ReferenceDisponible[]>('/doctor/consultations/references-patient/disponibles'),
+    /** Patients référés attribués au médecin connecté (onglet Référencement) */
+    referencesRecues: (filtre = 'en-attente') =>
+      request<DoctorReferencesRecues>(`/doctor/consultations/references-patient/recues?filtre=${encodeURIComponent(filtre)}`),
     prendreReference: (referenceId: number) =>
       request<{ success: boolean; message: string; consultationId: number }>(`/doctor/consultations/references-patient/${referenceId}/prendre`, { method: 'POST' }),
     /** Téléconsultations envoyées à mon service (sans médecin choisi), à prendre en charge */

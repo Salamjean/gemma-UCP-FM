@@ -3,10 +3,12 @@ import { FilesInterceptor } from '@nestjs/platform-express';
 import type { Request, Response } from 'express';
 import { DOCUMENT_MAX_SIZE, DOCUMENTS_MAX_PAR_ENVOI } from '../../../common/documents-prives';
 import { contexteAudit } from '../../../common/audit/audit.service';
+import { identiteDepuisRequete } from '../../../common/verification-personnel';
 import type { JwtPayload } from '../../auth/auth.service';
 import { JwtAuthGuard } from '../../auth/jwt-auth.guard';
 import { Roles } from '../../auth/roles.decorator';
 import { RolesGuard } from '../../auth/roles.guard';
+import { VerifierPersonnelDto } from '../../infirmier/gestion-patients/dto/completer-prescriptions.dto';
 import { DoctorConsultationsService } from './consultations.service';
 import { ProgrammationTelemedecineDto, ProgrammationTelemedecineService } from './programmation.service';
 import { ConsultationCurativeDto, EnvoiMedecinDto, ModifierIssueDto } from './dto/consultation.dto';
@@ -126,16 +128,39 @@ export class InfirmierConsultationMedicaleController {
     return this.service.annulerConsultationOuverte(req.user.sub, id, 'infirmier');
   }
 
+  /** Patients référés au service de l'infirmier·ère (sans destinataire), à prendre en charge */
+  @Get('references-patient/disponibles')
+  referencesDisponibles(@Req() req: Req_) {
+    return this.service.referencesDisponibles(req.user.sub, 'infirmier');
+  }
+
+  /** Références prises en charge ou émises par l'infirmier·ère (onglet Référencement) */
+  @Get('references-patient/recues')
+  referencesRecues(@Req() req: Req_, @Query('filtre') filtre?: string) {
+    return this.service.referencesRecues(req.user.sub, filtre, 'infirmier');
+  }
+
+  @Post('references-patient/:refId/prendre')
+  prendreReference(@Req() req: Req_, @Param('refId', ParseIntPipe) refId: number) {
+    return this.service.prendreReference(req.user.sub, refId, 'infirmier');
+  }
+
   /** GET …/consultations-medicales/references-patient/:refId → fiche de référence du patient (document à imprimer) */
   @Get('references-patient/:refId')
   ficheReference(@Req() req: Req_, @Param('refId', ParseIntPipe) refId: number) {
     return this.service.ficheReference(req.user.sub, refId, 'infirmier');
   }
 
+  /** POST …/consultations-medicales/:id/verifier-personnel → vérifier identité du consultant (compte de service) */
+  @Post(':id/verifier-personnel')
+  verifierPersonnel(@Req() req: Req_, @Param('id', ParseIntPipe) id: number, @Body() dto: VerifierPersonnelDto) {
+    return this.service.verifierPersonnelConsultation(req.user.sub, id, dto, 'infirmier');
+  }
+
   /** POST …/consultations-medicales/:id/issue → modifier l'issue d'une consultation terminée pour transférer le dossier */
   @Post(':id/issue')
   modifierIssue(@Req() req: Req_, @Param('id', ParseIntPipe) id: number, @Body() dto: ModifierIssueDto) {
-    return this.service.modifierIssue(req.user.sub, id, dto, 'infirmier');
+    return this.service.modifierIssue(req.user.sub, id, dto, 'infirmier', identiteDepuisRequete(req));
   }
 
   @Get(':id/documents')
@@ -156,7 +181,32 @@ export class InfirmierConsultationMedicaleController {
     @UploadedFiles() fichiers: Express.Multer.File[],
     @Body('libelles') libelles: string | string[],
   ) {
-    return this.service.ajouterReferences(req.user.sub, id, fichiers ?? [], Array.isArray(libelles) ? libelles : libelles ? [libelles] : [], 'infirmier');
+    return this.service.ajouterReferences(
+      req.user.sub,
+      id,
+      fichiers ?? [],
+      Array.isArray(libelles) ? libelles : libelles ? [libelles] : [],
+      'infirmier',
+      identiteDepuisRequete(req),
+    );
+  }
+
+  /** GET …/consultations-medicales/:id/documents-requerant/:docId → aperçu ou téléchargement d'un document joint par le requérant */
+  @Get(':id/documents-requerant/:docId')
+  async fichierRequerant(
+    @Req() req: Req_,
+    @Param('id', ParseIntPipe) id: number,
+    @Param('docId') docId: string,
+    @Query('apercu') apercu: string | undefined,
+    @Res() res: Response,
+  ) {
+    const { doc, contenu } = await this.service.fichierRequerant(req.user.sub, id, docId, 'infirmier');
+    const ext = doc.nom.includes('.') ? doc.nom.slice(doc.nom.lastIndexOf('.')) : '';
+    const nom = `${doc.libelle}${ext}`.replace(/["\\\r\n]/g, '');
+    res.setHeader('Content-Type', doc.type || 'application/octet-stream');
+    const disp = apercu === '1' ? 'inline' : 'attachment';
+    res.setHeader('Content-Disposition', `${disp}; filename="${encodeURIComponent(nom)}"; filename*=UTF-8''${encodeURIComponent(nom)}`);
+    res.send(contenu);
   }
 
   @Get(':id/references/:docId')
@@ -171,7 +221,7 @@ export class InfirmierConsultationMedicaleController {
 
   @Delete(':id/references/:docId')
   supprimerReference(@Req() req: Req_, @Param('id', ParseIntPipe) id: number, @Param('docId') docId: string) {
-    return this.service.supprimerReference(req.user.sub, id, docId, 'infirmier');
+    return this.service.supprimerReference(req.user.sub, id, docId, 'infirmier', identiteDepuisRequete(req));
   }
 
   @Get(':id')

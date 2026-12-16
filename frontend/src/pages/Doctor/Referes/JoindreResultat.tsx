@@ -1,6 +1,6 @@
 import { motion } from 'framer-motion';
 import { useEffect, useState } from 'react';
-import { FaArrowLeft, FaDownload, FaHospitalAlt, FaPaperclip, FaShareSquare } from 'react-icons/fa';
+import { FaArrowLeft, FaDownload, FaFilePdf, FaHospitalAlt, FaPaperclip, FaShareSquare } from 'react-icons/fa';
 import { Link, useNavigate, useParams } from 'react-router-dom';
 import { alerte, messageErreur } from '../../../services/alertes';
 import { api } from '../../../services/api';
@@ -39,9 +39,16 @@ export default function JoindreResultat() {
           <p className={c.surtitre}>Télé-expertise</p>
           <h1 className={c.titre}>Joindre la réponse</h1>
         </div>
-        <button type="button" className={c.secondaire} onClick={() => navigate('/medecin/telemedecine')}>
-          <FaArrowLeft aria-hidden="true" /> Télémédecine
-        </button>
+        <div className={c.boutons}>
+          {d && (
+            <Link to={`/medecin/referes/${d.origineId}/resume`} className={c.principal}>
+              <FaFilePdf aria-hidden="true" /> Résumé (PDF)
+            </Link>
+          )}
+          <button type="button" className={c.secondaire} onClick={() => navigate('/medecin/telemedecine')}>
+            <FaArrowLeft aria-hidden="true" /> Télémédecine
+          </button>
+        </div>
       </header>
 
       {!d ? (

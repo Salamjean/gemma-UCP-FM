@@ -1,7 +1,7 @@
 import { motion } from 'framer-motion';
 import { useEffect, useMemo, useState } from 'react';
 import type { IconType } from 'react-icons';
-import { FaClock, FaEye, FaPhoneAlt, FaPlay, FaSearch, FaStethoscope } from 'react-icons/fa';
+import { FaClock, FaEye, FaFolderOpen, FaPhoneAlt, FaPlay, FaSearch, FaStethoscope } from 'react-icons/fa';
 import { lancerAppelVideo } from '../../../components/AppelVideo';
 import { Link } from 'react-router-dom';
 import { alerte, messageErreur } from '../../../services/alertes';
@@ -267,6 +267,15 @@ export default function ListeConsultations({ surtitre, titre, description, charg
                           </>
                         )}
                         </Link>
+                        {x.patient.id != null && (
+                          <Link
+                            to={`/medecin/patients/${x.patient.id}/dossier`}
+                            className={`${c.secondaire} ${s.action}`}
+                            title="Voir le dossier médical complet du patient"
+                          >
+                            <FaFolderOpen aria-hidden="true" /> Dossier
+                          </Link>
+                        )}
                       </div>
                     </td>
                   </motion.tr>

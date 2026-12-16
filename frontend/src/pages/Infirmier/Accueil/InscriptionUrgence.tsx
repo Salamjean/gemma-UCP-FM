@@ -6,12 +6,11 @@ import { alerte, messageErreur } from '../../../services/alertes';
 import { apiAgent, type EspaceAgent } from '../../../services/api';
 import c from '../../../styles/espace.module.css';
 import type { OptionsAccueilInfirmier } from '../../../types';
-import { calculerAgeDepuisDate, calculerDateDepuisAge, ouvrirConsultation, type UniteAge } from './InscrirePatient';
+import { calculerAgeDepuisDate, calculerDateDepuisAge, formaterCode5225, ouvrirConsultation, REGEX_CODE_5225, type UniteAge } from './InscrirePatient';
 import s from './Accueil.module.css';
 
 /** Valeurs par défaut des champs obligatoires non demandés en urgence (modifiables ensuite dans la fiche du patient) */
 const PAYS = "Côte d'Ivoire";
-const SITUATION_PAR_DEFAUT = 'celibataire';
 const PIECE_PAR_DEFAUT = 'Aucune';
 
 /**
@@ -63,32 +62,14 @@ export default function InscriptionUrgence({ espace = 'infirmier' }: { espace?: 
     setAge(res.age);
     setUniteAge(res.unite);
   };
-  const formatPvvih = (v: string, precedent: string) => {
-    const brut = v.toUpperCase().replace(/[^A-Z0-9]/g, '');
-    const effacement = v.length < precedent.length;
-    const net = effacement && precedent.endsWith('/') && v === precedent.slice(0, -1) ? brut.slice(0, -1) : brut;
-    const b1 = net.slice(0, 4);
-    const b2 = net.slice(4, 5);
-    const b3 = net.slice(5, 7);
-    const b4 = net.slice(7, 13);
-    let out = b1;
-    if (b1.length === 4 && (!effacement || b2.length > 0)) out += '/';
-    out += b2;
-    if (b2.length === 1 && (!effacement || b3.length > 0)) out += '/';
-    out += b3;
-    if (b3.length === 2 && (!effacement || b4.length > 0)) out += '/';
-    out += b4;
-    return out;
-  };
-  const regexPvvih = /^[A-Z0-9]+\/[A-Z0-9]+\/[A-Z0-9]+\/[A-Z0-9]+$/;
   const tel = (v: string) => v.replace(/\D/g, '').slice(0, 10);
 
   const erreurs: Record<string, { message: string; ko: boolean }> = {
     idPvvih: {
       message: !idPvvih.trim()
         ? "L'ID PVVIH est obligatoire."
-        : "Format d'ID PVVIH invalide (ex. 0000/X/00/000).",
-      ko: vihSida && !regexPvvih.test(idPvvih.trim().toUpperCase()),
+        : "Format d'ID PVVIH invalide (4 à 5 car. / 1 à 2 car. / 1 à 2 car. / 4 à 5 car.).",
+      ko: vihSida && !REGEX_CODE_5225.test(idPvvih.trim().toUpperCase()),
     },
     nom: { message: 'Le nom est obligatoire.', ko: !vihSida && !nom.trim() },
     prenom: { message: 'Le prénom est obligatoire.', ko: !vihSida && !prenom.trim() },
@@ -114,7 +95,6 @@ export default function InscriptionUrgence({ espace = 'infirmier' }: { espace?: 
         genre: genre as 'masculin' | 'feminin',
         dateNaissance,
         pays: PAYS,
-        situationMatrimoniale: SITUATION_PAR_DEFAUT,
         telephone,
         telephonePartage: telephonePartage || undefined,
         typePiece: PIECE_PAR_DEFAUT,
@@ -186,10 +166,10 @@ export default function InscriptionUrgence({ espace = 'infirmier' }: { espace?: 
                     </label>
                     <input
                       id="u-id-pvvih"
-                      maxLength={100}
-                      placeholder="Ex. 0000/X/00/000"
+                      maxLength={17}
+                      placeholder="Ex. 00000/XX/00/00000"
                       value={idPvvih}
-                      onChange={(e) => setIdPvvih((prev) => formatPvvih(e.target.value, prev))}
+                      onChange={(e) => setIdPvvih((prev) => formaterCode5225(e.target.value, prev))}
                       autoFocus
                     />
                   </div>
@@ -259,7 +239,7 @@ export default function InscriptionUrgence({ espace = 'infirmier' }: { espace?: 
               </div>
             </div>
 
-            <p className={s.aide}>Situation matrimoniale « Célibataire » et pièce d'identité « Aucune » par défaut : le reste du dossier se complète plus tard depuis la fiche du patient.</p>
+            <p className={s.aide}>Pièce d'identité « Aucune » par défaut : le reste du dossier se complète plus tard depuis la fiche du patient.</p>
           </>
         )}
 

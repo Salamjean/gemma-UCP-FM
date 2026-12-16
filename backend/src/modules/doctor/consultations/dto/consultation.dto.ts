@@ -1,5 +1,5 @@
 import { Transform, Type } from 'class-transformer';
-import { ArrayMaxSize, ArrayMinSize, IsArray, IsBoolean, IsIn, IsInt, IsNotEmpty, IsOptional, IsString, Matches, MaxLength, Min, ValidateNested, IsObject } from 'class-validator';
+import { ArrayMaxSize, ArrayMinSize, IsArray, IsBoolean, IsIn, IsInt, IsNotEmpty, IsOptional, IsString, Matches, MaxLength, Min, ValidateIf, ValidateNested, IsObject } from 'class-validator';
 
 const texte = ({ value }: { value: unknown }) => (typeof value === 'string' ? value.trim() || undefined : value);
 const OUI_NON = ['Oui', 'Non'];
@@ -211,7 +211,15 @@ export class ConsultationCurativeDto {
   @Transform(texte) @IsOptional() @IsIn(OUI_NON_NA) mildaRemise?: string;
   @Transform(texte) @IsOptional() @IsIn(OUI_NON_NA) cdipPropose?: string;
   @Transform(texte) @IsOptional() @IsIn(OUI_NON_NA) cdipRealise?: string;
-  @Transform(texte) @IsOptional() @IsString() @MaxLength(191) codeDepistage?: string;
+  @ValidateIf((o: ConsultationCurativeDto) => o.cdipRealise === 'Oui')
+  @Transform(({ value }) => (typeof value === 'string' ? value.trim().toUpperCase() || undefined : value))
+  @IsString({ message: 'Le code dépistage client est obligatoire lorsque le CDIP est réalisé.' })
+  @IsNotEmpty({ message: 'Le code dépistage client est obligatoire lorsque le CDIP est réalisé.' })
+  @Matches(/^[A-Za-z0-9]{4,5}\/[A-Za-z0-9]{1,2}\/[A-Za-z0-9]{1,2}\/[A-Za-z0-9]{4,5}$/, {
+    message: 'Format du code dépistage invalide (4 à 5 car. / 1 à 2 car. / 1 à 2 car. / 4 à 5 car.).',
+  })
+  @MaxLength(191)
+  codeDepistage?: string;
 
   // --- Étape 3 : prescriptions ---
   @IsOptional()

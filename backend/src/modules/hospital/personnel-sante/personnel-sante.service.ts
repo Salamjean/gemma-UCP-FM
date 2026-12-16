@@ -8,17 +8,6 @@ import { AgentDto } from './dto/agent.dto';
 
 /**
  * HÔPITAL > PERSONNEL DE SANTÉ
- * Équivalent Laravel : DoctorController, InfirmierController + Repositories/Hospital/AgentRepository.php
- *
- *   type        table       users.role_as  matricule (préfixe)        dossier photo
- *   medecin     doctors     doctor         MG (généraliste) / MS (spécialiste)  doctor
- *   sage-femme  doctors     doctor         SG                         doctor
- *   infirmier   infirmiers  infirmier      INF                        infirmier
- *   regulateur  fm_regulateurs regulateur  REG                        regulateur   (Gemma FM uniquement : réattribue les patients)
- * (La pharmacie de Laravel n'est pas reprise : il n'y a pas de pharmacie dans ce projet.)
- *
- * Chaque agent a un compte users + un planning (availabilities : days = ["0","2"], hour_start = 7 heures, lundi → dimanche).
- * status : 0 = Activé, 1 = Désactivé ; delete : 1 = supprimé (la ligne reste, comme Laravel).
  */
 export type TypeAgent = 'medecin' | 'sage-femme' | 'infirmier' | 'regulateur';
 

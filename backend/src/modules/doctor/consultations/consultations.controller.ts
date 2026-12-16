@@ -5,6 +5,7 @@ import type { Request, Response } from 'express';
 import { DataSource } from 'typeorm';
 import { appelsEntrants, lienInvitation, rejoindreAppel, terminerAppel } from '../../../common/appel-video';
 import { DOCUMENT_MAX_SIZE, DOCUMENTS_MAX_PAR_ENVOI } from '../../../common/documents-prives';
+import { identiteDepuisRequete } from '../../../common/verification-personnel';
 import { contexteAudit } from '../../../common/audit/audit.service';
 import type { JwtPayload } from '../../auth/auth.service';
 import { JwtAuthGuard } from '../../auth/jwt-auth.guard';
@@ -13,6 +14,7 @@ import { RolesGuard } from '../../auth/roles.guard';
 import { DoctorConsultationsService } from './consultations.service';
 import { ProgrammationTelemedecineDto, ProgrammationTelemedecineService } from './programmation.service';
 import { ConsultationCurativeDto, ModifierIssueDto } from './dto/consultation.dto';
+import { VerifierPersonnelDto } from '../../infirmier/gestion-patients/dto/completer-prescriptions.dto';
 
 type Req_ = Request & { user: JwtPayload };
 
@@ -155,10 +157,16 @@ export class DoctorConsultationsController {
     return this.service.servicesExternes(req.user.sub, 'doctor', horsDistrict(hd));
   }
 
-  /** Patients référés à mon service par un·e infirmier·ère (sans médecin choisi), à prendre en charge */
+  /** Patients référés à mon service (sans médecin choisi), à prendre en charge */
   @Get('consultations/references-patient/disponibles')
   referencesDisponibles(@Req() req: Req_) {
     return this.service.referencesDisponibles(req.user.sub);
+  }
+
+  /** Patients référés qui me sont attribués (onglet Référencement) */
+  @Get('consultations/references-patient/recues')
+  referencesRecues(@Req() req: Req_, @Query('filtre') filtre?: string) {
+    return this.service.referencesRecues(req.user.sub, filtre);
   }
 
   @Post('consultations/references-patient/:refId/prendre')
@@ -223,7 +231,32 @@ export class DoctorConsultationsController {
     @UploadedFiles() fichiers: Express.Multer.File[],
     @Body('libelles') libelles: string | string[],
   ) {
-    return this.service.ajouterReferences(req.user.sub, id, fichiers ?? [], Array.isArray(libelles) ? libelles : libelles ? [libelles] : []);
+    return this.service.ajouterReferences(
+      req.user.sub,
+      id,
+      fichiers ?? [],
+      Array.isArray(libelles) ? libelles : libelles ? [libelles] : [],
+      'doctor',
+      identiteDepuisRequete(req),
+    );
+  }
+
+  /** GET /api/doctor/consultations/:id/documents-requerant/:docId → aperçu ou téléchargement d'un document joint par le requérant */
+  @Get('consultations/:id/documents-requerant/:docId')
+  async fichierRequerant(
+    @Req() req: Req_,
+    @Param('id', ParseIntPipe) id: number,
+    @Param('docId') docId: string,
+    @Query('apercu') apercu: string | undefined,
+    @Res() res: Response,
+  ) {
+    const { doc, contenu } = await this.service.fichierRequerant(req.user.sub, id, docId, 'doctor');
+    const ext = doc.nom.includes('.') ? doc.nom.slice(doc.nom.lastIndexOf('.')) : '';
+    const nom = `${doc.libelle}${ext}`.replace(/["\\\r\n]/g, '');
+    res.setHeader('Content-Type', doc.type || 'application/octet-stream');
+    const disp = apercu === '1' ? 'inline' : 'attachment';
+    res.setHeader('Content-Disposition', `${disp}; filename="${encodeURIComponent(nom)}"; filename*=UTF-8''${encodeURIComponent(nom)}`);
+    res.send(contenu);
   }
 
   /** GET /api/doctor/consultations/:id/references/:docId → téléchargement (protégé) */
@@ -246,13 +279,19 @@ export class DoctorConsultationsController {
   /** DELETE /api/doctor/consultations/:id/references/:docId */
   @Delete('consultations/:id/references/:docId')
   supprimerReference(@Req() req: Req_, @Param('id', ParseIntPipe) id: number, @Param('docId') docId: string) {
-    return this.service.supprimerReference(req.user.sub, id, docId);
+    return this.service.supprimerReference(req.user.sub, id, docId, 'doctor', identiteDepuisRequete(req));
+  }
+
+  /** POST /api/doctor/consultations/:id/verifier-personnel → vérifier identité du consultant (compte de service) */
+  @Post('consultations/:id/verifier-personnel')
+  verifierPersonnel(@Req() req: Req_, @Param('id', ParseIntPipe) id: number, @Body() dto: VerifierPersonnelDto) {
+    return this.service.verifierPersonnelConsultation(req.user.sub, id, dto, 'doctor');
   }
 
   /** POST /api/doctor/consultations/:id/issue → modifier l'issue d'une consultation terminée pour transférer le dossier */
   @Post('consultations/:id/issue')
   modifierIssue(@Req() req: Req_, @Param('id', ParseIntPipe) id: number, @Body() dto: ModifierIssueDto) {
-    return this.service.modifierIssue(req.user.sub, id, dto);
+    return this.service.modifierIssue(req.user.sub, id, dto, 'doctor', identiteDepuisRequete(req));
   }
 
   /** GET /api/doctor/consultations/:id → formulaire (ou fiche en lecture si terminée) */

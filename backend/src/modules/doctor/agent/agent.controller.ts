@@ -3,6 +3,7 @@ import { FilesInterceptor } from '@nestjs/platform-express';
 import type { Request, Response } from 'express';
 import { contexteAudit } from '../../../common/audit/audit.service';
 import { DOCUMENT_MAX_SIZE, DOCUMENTS_MAX_PAR_ENVOI } from '../../../common/documents-prives';
+import { identiteDepuisRequete } from '../../../common/verification-personnel';
 import type { JwtPayload } from '../../auth/auth.service';
 import { JwtAuthGuard } from '../../auth/jwt-auth.guard';
 import { Roles } from '../../auth/roles.decorator';
@@ -10,7 +11,7 @@ import { RolesGuard } from '../../auth/roles.guard';
 import { InfirmierAccueilService } from '../../infirmier/gestion-patients/accueil.service';
 import { InfirmierDossierService } from '../../infirmier/gestion-patients/dossier.service';
 import { AffectationDto, InscriptionPatientDto, MiseAJourPatientDto } from '../../infirmier/gestion-patients/dto/accueil.dto';
-import { CompleterPrescriptionsDto, ModifierBilanDto } from '../../infirmier/gestion-patients/dto/completer-prescriptions.dto';
+import { CompleterPrescriptionsDto, ModifierBilanDto, VerifierPersonnelDto } from '../../infirmier/gestion-patients/dto/completer-prescriptions.dto';
 import { InfirmierPatientsService, RecherchePatientParams } from '../../infirmier/gestion-patients/patients.service';
 import { CreerPermissionDto, InfirmierPermissionsService } from '../../infirmier/permissions/permissions.service';
 import { InfirmierPlanningService, MajDisponibilitesDto } from '../../infirmier/planning/planning.service';
@@ -94,6 +95,17 @@ export class DoctorAgentController {
     res.send(contenu);
   }
 
+  /** Vérifier l'identité du personnel consultant avant modification sur un compte de service */
+  @Post('patients/:id/parcours/:consultationId/verifier-personnel')
+  verifierPersonnelParcours(
+    @Req() req: Req_,
+    @Param('id', ParseIntPipe) id: number,
+    @Param('consultationId', ParseIntPipe) consultationId: number,
+    @Body() dto: VerifierPersonnelDto,
+  ) {
+    return this.dossiers.verifierPersonnelParcours(req.user.sub, id, consultationId, dto, 'doctor');
+  }
+
   /** Compléter les prescriptions d'une consultation depuis le dossier médical */
   @Post('patients/:id/parcours/:consultationId/prescriptions')
   completerPrescriptions(
@@ -102,7 +114,7 @@ export class DoctorAgentController {
     @Param('consultationId', ParseIntPipe) consultationId: number,
     @Body() dto: CompleterPrescriptionsDto,
   ) {
-    return this.dossiers.completerPrescriptions(req.user.sub, id, consultationId, dto, 'doctor');
+    return this.dossiers.completerPrescriptions(req.user.sub, id, consultationId, dto, 'doctor', identiteDepuisRequete(req));
   }
 
   /** Ajouter des fichiers joints à une consultation depuis le dossier médical */
@@ -122,6 +134,7 @@ export class DoctorAgentController {
       fichiers ?? [],
       Array.isArray(libelles) ? libelles : libelles ? [libelles] : [],
       'doctor',
+      identiteDepuisRequete(req),
     );
   }
 
@@ -133,7 +146,7 @@ export class DoctorAgentController {
     @Param('consultationId', ParseIntPipe) consultationId: number,
     @Body() dto: ModifierBilanDto,
   ) {
-    return this.dossiers.modifierBilan(req.user.sub, id, consultationId, dto, 'doctor');
+    return this.dossiers.modifierBilan(req.user.sub, id, consultationId, dto, 'doctor', identiteDepuisRequete(req));
   }
 
   @Get('patients/:id/identite')

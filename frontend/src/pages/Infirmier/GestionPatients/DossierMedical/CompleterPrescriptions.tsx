@@ -16,7 +16,7 @@ import {
 import { alerte, messageErreur } from '../../../../services/alertes';
 import { apiAgent, apiFormulaireConsultation, type EspaceAgent } from '../../../../services/api';
 import c from '../../../../styles/espace.module.css';
-import type { InterventionDossier, MedicamentPrescrit } from '../../../../types';
+import type { InterventionDossier, MedicamentPrescrit, PersonnelConsultant } from '../../../../types';
 import s from './CompleterPrescriptions.module.css';
 
 const EXAMENS_COURANTS = [
@@ -54,6 +54,7 @@ interface Props {
   espace: EspaceAgent;
   patientId: number;
   intervention: InterventionDossier;
+  identite?: PersonnelConsultant | null;
   onFermer: () => void;
   onEnregistre: () => void;
 }
@@ -62,7 +63,7 @@ interface Props {
  * Modale « Compléter prescriptions & documents » ouverte depuis le dossier médical complet.
  * Permet d'ajouter : bulletin d'examens, arrêt de travail, ordonnance et/ou fichiers joints.
  */
-export default function CompleterPrescriptions({ espace, patientId, intervention, onFermer, onEnregistre }: Props) {
+export default function CompleterPrescriptions({ espace, patientId, intervention, identite, onFermer, onEnregistre }: Props) {
   const [onglet, setOnglet] = useState<Onglet>(
     !intervention.documents.examen ? 'examens' : intervention.ordonnances.length === 0 ? 'ordonnance' : 'fichiers',
   );
@@ -159,21 +160,26 @@ export default function CompleterPrescriptions({ espace, patientId, intervention
     try {
       const patientsApi = apiAgent(espace).patients;
       if (examens.length > 0 || arretActif || medicaments.length > 0) {
-        await patientsApi.completerPrescriptions(patientId, intervention.id, {
-          ...(examens.length ? { examens } : {}),
-          ...(arretActif ? { arret: { dateDebut: arretDebut, dateFin: arretFin, nbJour: arretJours } } : {}),
-          ...(medicaments.length
-            ? {
-                medicaments: medicaments.map((m) => ({
-                  ...(m.drugId ? { drugId: m.drugId } : { nom: m.nom, ...(m.unite ? { unite: m.unite } : {}) }),
-                  ...(m.quantite ? { quantite: m.quantite } : {}),
-                  ...(m.posologie ? { posologie: m.posologie } : {}),
-                  ...(m.duree ? { duree: m.duree } : {}),
-                  ...(m.voie ? { voie: m.voie } : {}),
-                })),
-              }
-            : {}),
-        });
+        await patientsApi.completerPrescriptions(
+          patientId,
+          intervention.id,
+          {
+            ...(examens.length ? { examens } : {}),
+            ...(arretActif ? { arret: { dateDebut: arretDebut, dateFin: arretFin, nbJour: arretJours } } : {}),
+            ...(medicaments.length
+              ? {
+                  medicaments: medicaments.map((m) => ({
+                    ...(m.drugId ? { drugId: m.drugId } : { nom: m.nom, ...(m.unite ? { unite: m.unite } : {}) }),
+                    ...(m.quantite ? { quantite: m.quantite } : {}),
+                    ...(m.posologie ? { posologie: m.posologie } : {}),
+                    ...(m.duree ? { duree: m.duree } : {}),
+                    ...(m.voie ? { voie: m.voie } : {}),
+                  })),
+                }
+              : {}),
+          },
+          identite,
+        );
       }
       if (pieces.length > 0) {
         const fd = new FormData();
@@ -181,7 +187,7 @@ export default function CompleterPrescriptions({ espace, patientId, intervention
           fd.append('fichiers', p.fichier);
           fd.append('libelles', p.libelle);
         });
-        await patientsApi.ajouterFichiersParcours(patientId, intervention.id, fd);
+        await patientsApi.ajouterFichiersParcours(patientId, intervention.id, fd, identite);
       }
       alerte.succes('Prescriptions et documents enregistrés avec succès.');
       onEnregistre();

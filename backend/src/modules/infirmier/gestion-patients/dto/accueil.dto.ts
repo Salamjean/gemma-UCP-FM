@@ -42,12 +42,12 @@ export class InscriptionPatientDto {
   @IsBoolean()
   vihSida?: boolean;
 
-  /** ID PVVIH au format alphanumérique (ex. 0000/X/00/000), obligatoire quand vihSida est activé */
+  /** ID PVVIH au format 4-5/1-2/1-2/4-5 alphanumérique (ex. 00000/XX/00/00000), obligatoire quand vihSida est activé */
   @ValidateIf((o: InscriptionPatientDto) => Boolean(o.vihSida))
   @Transform(({ value }) => (typeof value === 'string' ? value.trim().toUpperCase() : value))
   @IsString({ message: "L'ID PVVIH est obligatoire." })
-  @Matches(/^[A-Za-z0-9]+\/[A-Za-z0-9]+\/[A-Za-z0-9]+\/[A-Za-z0-9]+$/, {
-    message: "Format d'ID PVVIH invalide (ex. 0000/X/00/000).",
+  @Matches(/^[A-Za-z0-9]{4,5}\/[A-Za-z0-9]{1,2}\/[A-Za-z0-9]{1,2}\/[A-Za-z0-9]{4,5}$/, {
+    message: "Format d'ID PVVIH invalide (4 à 5 car. / 1 à 2 car. / 1 à 2 car. / 4 à 5 car.).",
   })
   @MaxLength(100)
   idPvvih?: string;
@@ -90,8 +90,10 @@ export class InscriptionPatientDto {
   @MaxLength(191)
   pays: string;
 
-  @IsIn(['celibataire', 'marie', 'divorce', 'veuf', 'concubinage'], { message: 'Choisissez la situation matrimoniale.' })
-  situationMatrimoniale: string;
+  @IsOptional()
+  @Transform(texte)
+  @IsIn(['celibataire', 'marie', 'divorce', 'veuf', 'concubinage'], { message: 'Situation matrimoniale invalide.' })
+  situationMatrimoniale?: string;
 
   @Transform(trim)
   @Matches(/^[0-9]{10}$/, { message: 'Le téléphone doit contenir exactement 10 chiffres.' })

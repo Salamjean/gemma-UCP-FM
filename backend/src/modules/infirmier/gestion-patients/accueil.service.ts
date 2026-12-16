@@ -344,7 +344,7 @@ export class InfirmierAccueilService {
           dto.contact2 ?? null,
           dto.typePiece,
           dto.numeroIdentite ?? null,
-          dto.situationMatrimoniale,
+          dto.situationMatrimoniale ?? null,
           dto.telephone,
           dto.pays,
           codePatient,

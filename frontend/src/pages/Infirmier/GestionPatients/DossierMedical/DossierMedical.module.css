@@ -335,6 +335,20 @@
   color: #ffffff;
 }
 
+.verrouille {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  height: 26px;
+  padding: 0 9px;
+  border-radius: 8px;
+  background: #e9eef6;
+  color: #64748b;
+  font-size: 0.72rem;
+  font-weight: 600;
+  white-space: nowrap;
+}
+
 .bilanEnteteChamp {
   display: flex;
   align-items: center;

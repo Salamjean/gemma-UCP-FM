@@ -1,9 +1,9 @@
-import { useRef, useState } from 'react';
-import { FaDownload, FaFileAlt, FaFileImage, FaFilePdf, FaPaperclip, FaPlus, FaTrashAlt } from 'react-icons/fa';
+import { useEffect, useRef, useState } from 'react';
+import { FaDownload, FaEye, FaFileAlt, FaFileImage, FaFilePdf, FaPaperclip, FaPlus, FaTimes, FaTrashAlt } from 'react-icons/fa';
 import { alerte, messageErreur } from '../../../../services/alertes';
 import type { ApiFormulaireConsultation } from '../../../../services/api';
 import { useEspaceConsultation } from './espace';
-import type { DocumentReference } from '../../../../types';
+import type { DocumentReference, PersonnelConsultant } from '../../../../types';
 import s from './FormulaireConsultation.module.css';
 
 export const FORMATS = '.pdf,.jpg,.jpeg,.png,.doc,.docx';
@@ -119,24 +119,40 @@ export function PiecesAJoindre({
 }
 
 /** Envoi groupé des documents d'une consultation référée */
-export async function envoyerPieces(api: ApiFormulaireConsultation, consultationId: number, pieces: PieceEnAttente[]) {
+export async function envoyerPieces(
+  api: ApiFormulaireConsultation,
+  consultationId: number,
+  pieces: PieceEnAttente[],
+  identite?: PersonnelConsultant | null,
+) {
   const fd = new FormData();
   pieces.forEach((p) => {
     fd.append('fichiers', p.fichier);
     fd.append('libelles', p.libelle);
   });
-  return api.references.ajouter(consultationId, fd);
+  return api.references.ajouter(consultationId, fd, identite);
 }
 
 /** Fiche : documents de la référence (télécharger, retirer, en ajouter) */
-export function DocumentsReference({ consultationId, documents, onChange }: { consultationId: number; documents: DocumentReference[]; onChange: (d: DocumentReference[]) => void }) {
+export function DocumentsReference({
+  consultationId,
+  documents,
+  onChange,
+  onVerifierAvantAction,
+}: {
+  consultationId: number;
+  documents: DocumentReference[];
+  onChange: (d: DocumentReference[]) => void;
+  /** Compte de service : demande la vérification d'identité avant d'ajouter ou retirer un document */
+  onVerifierAvantAction?: (titre: string, action: (identite: PersonnelConsultant | null) => void | Promise<void>) => void;
+}) {
   const [envoi, setEnvoi] = useState(false);
   const { api } = useEspaceConsultation();
 
-  const ajouter = async (p: PieceEnAttente) => {
+  const executerAjout = async (p: PieceEnAttente, identite: PersonnelConsultant | null) => {
     setEnvoi(true);
     try {
-      const r = await envoyerPieces(api, consultationId, [p]);
+      const r = await envoyerPieces(api, consultationId, [p], identite);
       onChange(r.documents);
       alerte.succes(r.message);
     } catch (e) {
@@ -147,15 +163,31 @@ export function DocumentsReference({ consultationId, documents, onChange }: { co
     }
   };
 
-  const retirer = async (d: DocumentReference) => {
+  const ajouter = async (p: PieceEnAttente) => {
+    if (onVerifierAvantAction) {
+      onVerifierAvantAction('Ajouter un document à la consultation', (identite) => executerAjout(p, identite));
+      return;
+    }
+    await executerAjout(p, null);
+  };
+
+  const executerRetrait = async (d: DocumentReference, identite: PersonnelConsultant | null) => {
     if (!window.confirm(`Retirer « ${d.libelle} » de la référence ?`)) return;
     try {
-      const r = await api.references.supprimer(consultationId, d.id);
+      const r = await api.references.supprimer(consultationId, d.id, identite);
       onChange(documents.filter((x) => x.id !== d.id));
       alerte.succes(r.message);
     } catch (e) {
       alerte.echec(messageErreur(e));
     }
+  };
+
+  const retirer = async (d: DocumentReference) => {
+    if (onVerifierAvantAction) {
+      onVerifierAvantAction('Retirer un document de la consultation', (identite) => executerRetrait(d, identite));
+      return;
+    }
+    await executerRetrait(d, null);
   };
 
   return (
@@ -195,6 +227,187 @@ export function DocumentsReference({ consultationId, documents, onChange }: { co
         </ul>
       )}
       <AjoutPiece onAjout={ajouter} enCours={envoi} />
+    </div>
+  );
+}
+
+/** Images et documents joints par le médecin / infirmier·ère requérant : aperçu (image / PDF) et téléchargement */
+export function DocumentsRequerant({
+  consultationId,
+  documents,
+  titre = 'Documents joints par le requérant',
+}: {
+  consultationId: number;
+  documents: DocumentReference[];
+  titre?: string;
+}) {
+  const { api } = useEspaceConsultation();
+  const [apercu, setApercu] = useState<{ doc: DocumentReference; url: string } | null>(null);
+  const [chargementId, setChargementId] = useState<string | null>(null);
+
+  useEffect(() => {
+    if (!apercu) return;
+    const surEchap = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') {
+        URL.revokeObjectURL(apercu.url);
+        setApercu(null);
+      }
+    };
+    window.addEventListener('keydown', surEchap);
+    return () => window.removeEventListener('keydown', surEchap);
+  }, [apercu]);
+
+  if (!documents.length) return null;
+
+  const visualisable = (t: string) => t.startsWith('image/') || t.includes('pdf');
+
+  const ouvrirApercu = async (d: DocumentReference) => {
+    setChargementId(d.id);
+    try {
+      const blob = await api.apercuDocumentRequerant(consultationId, d.id);
+      const url = URL.createObjectURL(blob);
+      setApercu((ancien) => {
+        if (ancien) URL.revokeObjectURL(ancien.url);
+        return { doc: d, url };
+      });
+    } catch (e) {
+      alerte.echec(`Impossible d’afficher le document : ${messageErreur(e)}`);
+    } finally {
+      setChargementId(null);
+    }
+  };
+
+  const fermerApercu = () => {
+    if (apercu) URL.revokeObjectURL(apercu.url);
+    setApercu(null);
+  };
+
+  return (
+    <div className={s.documentsFiche}>
+      <span className={s.sousTitre}>
+        <FaPaperclip aria-hidden="true" /> {titre} ({documents.length})
+      </span>
+      <ul className={s.pieces}>
+        {documents.map((d) => {
+          const Icone = icone(d.type);
+          return (
+            <li key={d.id}>
+              <Icone aria-hidden="true" />
+              <span>
+                <strong>{d.libelle}</strong>
+                <small>
+                  {d.nom} · {taille(d.taille)}
+                </small>
+              </span>
+              {visualisable(d.type) && (
+                <button
+                  type="button"
+                  className={s.telechargerPiece}
+                  onClick={() => void ouvrirApercu(d)}
+                  disabled={chargementId === d.id}
+                  title={`Voir ${d.libelle}`}
+                  aria-label={`Voir ${d.libelle}`}
+                >
+                  <FaEye />
+                </button>
+              )}
+              <button
+                type="button"
+                className={s.telechargerPiece}
+                onClick={() => api.telechargerDocumentRequerant(consultationId, d.id, d.nom).catch((e) => alerte.echec(messageErreur(e)))}
+                title={`Télécharger ${d.libelle}`}
+                aria-label={`Télécharger ${d.libelle}`}
+              >
+                <FaDownload />
+              </button>
+            </li>
+          );
+        })}
+      </ul>
+
+      {apercu && (
+        <div
+          role="dialog"
+          aria-modal="true"
+          aria-label={apercu.doc.libelle}
+          onClick={fermerApercu}
+          style={{
+            position: 'fixed',
+            inset: 0,
+            zIndex: 1300,
+            background: 'rgba(15, 23, 42, 0.72)',
+            display: 'flex',
+            alignItems: 'center',
+            justifyContent: 'center',
+            padding: 16,
+          }}
+        >
+          <div
+            onClick={(e) => e.stopPropagation()}
+            style={{
+              width: 'min(960px, 100%)',
+              maxHeight: '90vh',
+              background: '#ffffff',
+              borderRadius: 14,
+              overflow: 'hidden',
+              display: 'flex',
+              flexDirection: 'column',
+              boxShadow: '0 24px 60px rgba(0, 0, 0, 0.35)',
+            }}
+          >
+            <div
+              style={{
+                display: 'flex',
+                alignItems: 'center',
+                justifyContent: 'space-between',
+                gap: 12,
+                padding: '12px 16px',
+                borderBottom: '1px solid #e2e8f0',
+              }}
+            >
+              <div>
+                <strong style={{ display: 'block', fontSize: '0.95rem', color: '#0f172a' }}>{apercu.doc.libelle}</strong>
+                <small style={{ color: '#64748b' }}>{apercu.doc.nom}</small>
+              </div>
+              <div style={{ display: 'flex', gap: 8 }}>
+                <button
+                  type="button"
+                  className={s.boutonAjout}
+                  onClick={() => api.telechargerDocumentRequerant(consultationId, apercu.doc.id, apercu.doc.nom).catch((e) => alerte.echec(messageErreur(e)))}
+                >
+                  <FaDownload aria-hidden="true" /> Télécharger
+                </button>
+                <button
+                  type="button"
+                  onClick={fermerApercu}
+                  aria-label="Fermer l’aperçu"
+                  style={{
+                    border: '1px solid #cbd5e1',
+                    background: '#ffffff',
+                    color: '#334155',
+                    borderRadius: 8,
+                    width: 34,
+                    height: 34,
+                    display: 'inline-flex',
+                    alignItems: 'center',
+                    justifyContent: 'center',
+                    cursor: 'pointer',
+                  }}
+                >
+                  <FaTimes />
+                </button>
+              </div>
+            </div>
+            <div style={{ padding: 14, overflow: 'auto', flex: 1, display: 'flex', justifyContent: 'center', background: '#f8fafc' }}>
+              {apercu.doc.type.startsWith('image/') ? (
+                <img src={apercu.url} alt={apercu.doc.libelle} style={{ maxWidth: '100%', maxHeight: '75vh', objectFit: 'contain', borderRadius: 8 }} />
+              ) : (
+                <iframe src={apercu.url} title={apercu.doc.libelle} style={{ width: '100%', height: '75vh', border: 'none', borderRadius: 8 }} />
+              )}
+            </div>
+          </div>
+        </div>
+      )}
     </div>
   );
 }

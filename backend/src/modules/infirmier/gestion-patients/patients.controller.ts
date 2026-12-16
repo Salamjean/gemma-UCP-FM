@@ -2,6 +2,7 @@ import { Body, Controller, Get, Param, ParseIntPipe, Post, Put, Query, Req, Res,
 import { FilesInterceptor } from '@nestjs/platform-express';
 import type { Request, Response } from 'express';
 import { DOCUMENT_MAX_SIZE, DOCUMENTS_MAX_PAR_ENVOI } from '../../../common/documents-prives';
+import { identiteDepuisRequete } from '../../../common/verification-personnel';
 import type { JwtPayload } from '../../auth/auth.service';
 import { JwtAuthGuard } from '../../auth/jwt-auth.guard';
 import { Roles } from '../../auth/roles.decorator';
@@ -10,7 +11,7 @@ import { contexteAudit } from '../../../common/audit/audit.service';
 import { InfirmierAccueilService } from './accueil.service';
 import { InfirmierDossierService } from './dossier.service';
 import { AffectationDto, InscriptionPatientDto, MiseAJourPatientDto } from './dto/accueil.dto';
-import { CompleterPrescriptionsDto, ModifierBilanDto } from './dto/completer-prescriptions.dto';
+import { CompleterPrescriptionsDto, ModifierBilanDto, VerifierPersonnelDto } from './dto/completer-prescriptions.dto';
 import { InfirmierPatientsService, RecherchePatientParams } from './patients.service';
 
 @Controller('infirmier/patients')
@@ -59,6 +60,17 @@ export class InfirmierPatientsController {
     res.send(contenu);
   }
 
+  /** POST /api/infirmier/patients/:id/parcours/:consultationId/verifier-personnel → vérifier identité (compte service) */
+  @Post(':id/parcours/:consultationId/verifier-personnel')
+  verifierPersonnelParcours(
+    @Req() req: Request & { user: JwtPayload },
+    @Param('id', ParseIntPipe) id: number,
+    @Param('consultationId', ParseIntPipe) consultationId: number,
+    @Body() dto: VerifierPersonnelDto,
+  ) {
+    return this.dossiers.verifierPersonnelParcours(req.user.sub, id, consultationId, dto);
+  }
+
   /** POST /api/infirmier/patients/:id/parcours/:consultationId/prescriptions → compléter ordonnance / examens / arrêt */
   @Post(':id/parcours/:consultationId/prescriptions')
   completerPrescriptions(
@@ -67,7 +79,7 @@ export class InfirmierPatientsController {
     @Param('consultationId', ParseIntPipe) consultationId: number,
     @Body() dto: CompleterPrescriptionsDto,
   ) {
-    return this.dossiers.completerPrescriptions(req.user.sub, id, consultationId, dto);
+    return this.dossiers.completerPrescriptions(req.user.sub, id, consultationId, dto, 'infirmier', identiteDepuisRequete(req));
   }
 
   /** POST /api/infirmier/patients/:id/parcours/:consultationId/fichiers → ajouter des fichiers joints */
@@ -80,7 +92,15 @@ export class InfirmierPatientsController {
     @UploadedFiles() fichiers: Express.Multer.File[],
     @Body('libelles') libelles: string | string[],
   ) {
-    return this.dossiers.ajouterFichiersParcours(req.user.sub, id, consultationId, fichiers ?? [], Array.isArray(libelles) ? libelles : libelles ? [libelles] : []);
+    return this.dossiers.ajouterFichiersParcours(
+      req.user.sub,
+      id,
+      consultationId,
+      fichiers ?? [],
+      Array.isArray(libelles) ? libelles : libelles ? [libelles] : [],
+      'infirmier',
+      identiteDepuisRequete(req),
+    );
   }
 
   /** PUT /api/infirmier/patients/:id/parcours/:consultationId/bilan → modifier motif, examen physique et diagnostic */
@@ -91,7 +111,7 @@ export class InfirmierPatientsController {
     @Param('consultationId', ParseIntPipe) consultationId: number,
     @Body() dto: ModifierBilanDto,
   ) {
-    return this.dossiers.modifierBilan(req.user.sub, id, consultationId, dto);
+    return this.dossiers.modifierBilan(req.user.sub, id, consultationId, dto, 'infirmier', identiteDepuisRequete(req));
   }
 
   /** GET /api/infirmier/patients/:id/dossier → dossier médical complet (page dédiée) */
