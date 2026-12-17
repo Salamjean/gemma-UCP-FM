@@ -542,8 +542,9 @@
 
 .medicamentChamps {
   display: grid;
-  grid-template-columns: 2fr 0.8fr 1fr 1.2fr;
+  grid-template-columns: minmax(0, 1.4fr) minmax(0, 0.85fr) minmax(225px, max-content) minmax(0, 1fr);
   gap: 8px;
+  align-items: end;
 }
 
 .medicamentChamps label {
@@ -555,6 +556,7 @@
 .medicamentChamps small {
   font-size: 0.7rem;
   color: var(--dash-muted);
+  white-space: nowrap;
 }
 
 .medicamentChamps input,

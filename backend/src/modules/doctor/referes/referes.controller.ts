@@ -1,4 +1,4 @@
-import { Body, Controller, Get, Param, ParseIntPipe, Post, Req, Res, UploadedFiles, UseGuards, UseInterceptors } from '@nestjs/common';
+import { Body, Controller, Get, Param, ParseIntPipe, Post, Put, Req, Res, UploadedFiles, UseGuards, UseInterceptors } from '@nestjs/common';
 import { FilesInterceptor } from '@nestjs/platform-express';
 import { DOCUMENT_MAX_SIZE, DOCUMENTS_MAX_PAR_ENVOI } from '../../../common/documents-prives';
 import type { Request, Response } from 'express';
@@ -6,6 +6,7 @@ import type { JwtPayload } from '../../auth/auth.service';
 import { JwtAuthGuard } from '../../auth/jwt-auth.guard';
 import { Roles } from '../../auth/roles.decorator';
 import { RolesGuard } from '../../auth/roles.guard';
+import { ModifierResultatDto } from './dto/modifier-resultat.dto';
 import { DoctorReferesService } from './referes.service';
 
 type Req_ = Request & { user: JwtPayload };
@@ -52,6 +53,12 @@ export class DoctorReferesController {
     @Body('libelles') libelles: string | string[],
   ) {
     return this.service.envoyerResultat(req.user.sub, origineId, avis, conduite, fichiers ?? [], Array.isArray(libelles) ? libelles : libelles ? [libelles] : []);
+  }
+
+  /** PUT /api/doctor/referes/:origineId/resultat → modifier l'avis et les consignes d'une réponse déjà envoyée */
+  @Put(':origineId/resultat')
+  modifierResultat(@Req() req: Req_, @Param('origineId', ParseIntPipe) origineId: number, @Body() dto: ModifierResultatDto) {
+    return this.service.modifierResultat(req.user.sub, origineId, dto.avis, dto.conduite, 'doctor');
   }
 
   /** POST /api/doctor/referes/:origineId/resultat/documents (multipart) → documents ajoutés à un résultat déjà envoyé */

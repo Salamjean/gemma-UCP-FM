@@ -379,6 +379,12 @@ export class EnvoiMedecinDto {
   valeurs?: Record<string, unknown>;
 }
 
+/** Sauvegarde progressive d'une étape de consultation (clic sur « Suivant ») */
+export class BrouillonConsultationDto {
+  @IsObject({ message: 'Saisie invalide.' })
+  valeurs: Record<string, unknown>;
+}
+
 /** Modification ultérieure de l'issue d'une consultation terminée (télé-expertise, référence ou téléconsultation) */
 export class ModifierIssueDto {
   @IsIn(['refere-interne', 'refere-externe', 'teleconsultation', 'reference'], {

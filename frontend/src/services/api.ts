@@ -115,6 +115,7 @@ import type {
   TableauRegulation,
   ResultatExpertiseItem,
   ResultatExpertiseDetail,
+  ReponseExpertiseEnvoyeeItem,
   PersonnelConsultant,
 } from '../types';
 import { hopitalOuvertId } from './contexteHopital';
@@ -423,6 +424,12 @@ const formulaireConsultation = (racine: string) => ({
       headers: entetesPersonnel(identite),
       body: JSON.stringify(corps),
     }),
+  /** Sauvegarde progressive d'une étape de consultation (clic sur « Suivant ») */
+  sauvegarderBrouillon: (id: number, valeurs: Record<string, unknown>) =>
+    request<{ success: boolean }>(`${racine}/${id}/brouillon`, {
+      method: 'POST',
+      body: JSON.stringify({ valeurs }),
+    }),
   /** Infirmier·ère : « Envoyer au médecin » — consultation non terminée, passée au médecin avec la saisie */
   envoyerMedecin: (id: number, doctorId: number, valeurs: Record<string, unknown>) =>
     request<{ success: boolean; message: string; medecin: string }>(`${racine}/${id}/envoyer-medecin`, {
@@ -458,6 +465,7 @@ export const apiProgrammationTelemedecine = (espace: 'medecin' | 'infirmier') =>
 /** Résultats d'expertise (demandeur : médecin ou infirmier·ère) */
 const resultatsExpertise = (racine: string) => ({
   liste: () => request<ResultatExpertiseItem[]>(racine),
+  envoyees: () => request<ReponseExpertiseEnvoyeeItem[]>(`${racine}/envoyees`),
   nonLus: () => request<{ nonLus: number }>(`${racine}/non-lus`),
   /** Ouvre le résultat (le marque comme lu) */
   detail: (origineId: number) => request<ResultatExpertiseDetail>(`${racine}/${origineId}`),
@@ -496,6 +504,11 @@ export const apiReferes = (espace: 'medecin' | 'infirmier') => {
       request<{ success: boolean; message: string; consultationId: number }>(`${racine}/${origineId}/prendre-en-charge`, { method: 'POST' }),
     envoyerResultat: (origineId: number, data: FormData) =>
       request<{ success: boolean; message: string }>(`${racine}/${origineId}/resultat`, { method: 'POST', body: data }),
+    modifierResultat: (origineId: number, payload: { conduite?: string; avis?: string }) =>
+      request<{ success: boolean; message: string }>(`${racine}/${origineId}/resultat`, {
+        method: 'PUT',
+        body: JSON.stringify(payload),
+      }),
     ajouterDocumentsResultat: (origineId: number, data: FormData) =>
       request<{ success: boolean; message: string; documents: DocumentReference[] }>(`${racine}/${origineId}/resultat/documents`, { method: 'POST', body: data }),
   };

@@ -1791,6 +1791,13 @@ export interface DoctorConsultationFormulaire {
   compteService?: boolean;
   /** Identité du personnel ayant réalisé la consultation (si compte de service) */
   personnelConsultant?: PersonnelConsultant | null;
+  /** Brouillon sauvegardé au passage d'étape (clic sur « Suivant ») */
+  brouillon?: {
+    prescrire?: { ordonnance: boolean | null; examens: boolean | null; arret: boolean | null } | null;
+    naissance?: unknown;
+    reponseExpertise?: { avis?: string; consignes?: string } | null;
+    etape?: number | null;
+  } | null;
   /** Consultation commencée par l'infirmier·ère puis envoyée au médecin : saisie reprise */
   envoiMedecin: { par: string | null } | null;
   /** Télé-expertise reçue : saisie de la consultation du demandeur (médecin ou infirmier·ère) reprise, modifiable */
@@ -2142,6 +2149,27 @@ export interface ResultatExpertiseDetail extends ResultatExpertiseItem {
   documentsResultat: DocumentReference[];
   /** Consultation de l'expert terminée : ce qu'il a prescrit (null si rien) */
   prescriptionsExpert: PrescriptionsExpert | null;
+}
+
+/** Réponse de télé-expertise envoyée par l'agent connecté (en tant qu'expert) */
+export interface ReponseExpertiseEnvoyeeItem {
+  origineId: number;
+  code: string;
+  externe: boolean;
+  urgente: boolean;
+  demandeLe: string | null;
+  echeance: string | null;
+  resultatLe: string | null;
+  dansDelai: boolean;
+  lu: boolean;
+  motif: string | null;
+  conduite: string | null;
+  avis: string | null;
+  service: string | null;
+  requerant: string | null;
+  hopitalDemandeur: string | null;
+  documents: number;
+  patient: DoctorConsultationItem['patient'];
 }
 
 /** Ordonnance, examens et arrêt de travail prescrits par l'expert lors de sa consultation */

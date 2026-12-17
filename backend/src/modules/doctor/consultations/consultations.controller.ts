@@ -13,7 +13,7 @@ import { Roles } from '../../auth/roles.decorator';
 import { RolesGuard } from '../../auth/roles.guard';
 import { DoctorConsultationsService } from './consultations.service';
 import { ProgrammationTelemedecineDto, ProgrammationTelemedecineService } from './programmation.service';
-import { ConsultationCurativeDto, ModifierIssueDto } from './dto/consultation.dto';
+import { BrouillonConsultationDto, ConsultationCurativeDto, ModifierIssueDto } from './dto/consultation.dto';
 import { VerifierPersonnelDto } from '../../infirmier/gestion-patients/dto/completer-prescriptions.dto';
 
 type Req_ = Request & { user: JwtPayload };
@@ -73,6 +73,12 @@ export class DoctorConsultationsController {
   @Get('resultats-expertise/non-lus')
   resultatsNonLus(@Req() req: Req_) {
     return this.service.resultatsNonLus(req.user.sub, 'doctor');
+  }
+
+  /** Réponses d'expertise envoyées par ce médecin (en tant qu'expert) */
+  @Get('resultats-expertise/envoyees')
+  reponsesExpertiseEnvoyees(@Req() req: Req_) {
+    return this.service.reponsesExpertiseEnvoyees(req.user.sub, 'doctor');
   }
 
   /** Fiche du résultat (marque le résultat comme lu) */
@@ -292,6 +298,12 @@ export class DoctorConsultationsController {
   @Post('consultations/:id/issue')
   modifierIssue(@Req() req: Req_, @Param('id', ParseIntPipe) id: number, @Body() dto: ModifierIssueDto) {
     return this.service.modifierIssue(req.user.sub, id, dto, 'doctor', identiteDepuisRequete(req));
+  }
+
+  /** POST /api/doctor/consultations/:id/brouillon → sauvegarde progressive d'une étape (clic sur « Suivant ») */
+  @Post('consultations/:id/brouillon')
+  sauvegarderBrouillon(@Req() req: Req_, @Param('id', ParseIntPipe) id: number, @Body() dto: BrouillonConsultationDto) {
+    return this.service.sauvegarderBrouillon(req.user.sub, id, dto.valeurs, 'doctor');
   }
 
   /** GET /api/doctor/consultations/:id → formulaire (ou fiche en lecture si terminée) */

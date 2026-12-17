@@ -3,6 +3,7 @@ import { InjectDataSource } from '@nestjs/typeorm';
 import { DataSource } from 'typeorm';
 import { ajouterDocuments, listerDocuments, lireDocument, supprimerDocument, type DocumentPrive } from '../../../common/documents-prives';
 import { laravelHash, laravelNow } from '../../../common/laravel';
+import { smsDemandeTelemedecine } from '../../../common/sms';
 import { creneauDuJour } from '../../infirmier/gestion-patients/accueil.service';
 import { InfirmierConsultationsService } from '../../infirmier/consultations/consultations.service';
 import { configLiveKit, lancerUrgence } from '../../../common/appel-video';
@@ -416,6 +417,13 @@ export class DoctorConsultationsService {
   }
 
   /** Formulaire de consultation (ou fiche en lecture si la consultation est terminée) */
+  /** Lecture seule d'un ancien registre de maternité déjà enregistré (pour l'historique uniquement) */
+  private async materniteExistante(type: TypeMaternite, registreId: number) {
+    const conf = MATERNITE[type];
+    const [existant] = await this.db.query(`SELECT * FROM ${conf.table} WHERE registre_id = ? ORDER BY id DESC LIMIT 1`, [registreId]);
+    return existant ? nettoyerMaternite(type, existant) : null;
+  }
+
   /**
    * Registre de maternité (CPN / postnatale) : valeurs de la visite ; sinon nouvelle visite pré-remplie
    * (date du jour, constantes de l'infirmier·ère, antécédents repris de la visite précédente de la patiente ;
@@ -573,8 +581,6 @@ export class DoctorConsultationsService {
     ]);
 
     const v = (k: string) => texte(cur?.[k]);
-    const typeMat = typeMaternite(c.prestation_service);
-    const maternite = typeMat ? await this.valeursMaternite(typeMat, c) : null;
     const dateIso = (x: unknown) => (x instanceof Date ? x.toISOString().slice(0, 10) : texte(x)?.slice(0, 10) ?? null);
     // Laravel enregistre « Hospitalisation » avec une majuscule : on retrouve la clé du formulaire
     const issue = texte(c.issue_consultation)?.toLowerCase() ?? null;
@@ -630,7 +636,7 @@ export class DoctorConsultationsService {
             nomPrenoms: String(personnelConsultant.nom_prenoms),
             contact: String(personnelConsultant.contact),
           }
-        : null,
+        : brouillon?.personnel ?? null,
       /** Télé-expertise reçue : saisie de la consultation du demandeur reprise dans le formulaire */
       repriseExpertise: reprise && !refRecue ? { par: nomDemandeur } : null,
       /** Patient référé (issue « Référence ») : saisie de l'infirmier·ère reprise, et sa fiche de référence */
@@ -650,12 +656,12 @@ export class DoctorConsultationsService {
       lecture: Number(c.status) === 1 || !this.attribuee(c, d),
       /** Consultation terminée appartenant à l'agent : l'issue peut être modifiée pour transférer le dossier (télé-expertise, référence, téléconsultation) */
       peutModifierIssue: Number(c.status) === 1 && this.attribuee(c, d),
-      /** Formulaire à afficher : consultation prénatale (CPN), postnatale ou curative */
-      type: typeMat ?? 'curative',
-      /** Registre de maternité (CPN / postnatale) */
-      maternite: maternite?.valeurs ?? null,
+      /** Formulaire à afficher : uniquement le formulaire standard (curative) */
+      type: 'curative',
+      /** Registre de maternité désactivé (formulaire standard uniquement) */
+      maternite: null,
       /** Antécédents repris de la visite précédente de la patiente */
-      materniteReprise: maternite?.reprise ?? null,
+      materniteReprise: null,
       /** Accouchement : déclaration de naissance faite (certificat) */
       naissance: c.declaration_naissance
         ? { id: Number(String(c.declaration_naissance).split('|')[0]), reference: String(c.declaration_naissance).split('|').slice(1).join('|') }
@@ -695,7 +701,7 @@ export class DoctorConsultationsService {
       historique: historique.map((h: Ligne) => ({ id: Number(h.id), date: h.created_at, motif: String(h.motif), diagnostic: texte(h.diagnostic_retenu) })),
       // Valeurs du formulaire : registre curatif s'il existe, sinon constantes prises par l'infirmier
       valeurs: {
-        motif: v('motif_consultation') ?? texte(c.motif) ?? (typeMat ? MATERNITE[typeMat].motif : ''),
+        motif: v('motif_consultation') ?? texte(c.motif) ?? '',
         hta: v('hta'),
         alcool: v('alcool'),
         tabac: v('tabac'),
@@ -750,11 +756,20 @@ export class DoctorConsultationsService {
         justification: texte(c.issue_consultation_justification),
         // Télé-expertise reçue : saisie de la consultation du demandeur (modifiable par l'expert)
         ...(reprise ?? {}),
-        // Saisie de l'infirmier·ère (envoi au médecin) : reprise telle quelle, sauf l'issue
-        ...(brouillon ?? {}),
+        // Saisie enregistrée (brouillon d'étape ou envoi au médecin) : reprise telle quelle, sauf l'issue
+        ...(brouillon?.valeurs ?? {}),
       },
+      /** État complémentaire du brouillon d'étapes (prescriptions Oui/Non, déclaration naissance, réponse expertise) */
+      brouillon: brouillon
+        ? {
+            prescrire: brouillon.prescrire,
+            naissance: brouillon.naissance,
+            reponseExpertise: brouillon.reponseExpertise,
+            etape: brouillon.etape,
+          }
+        : null,
       /** Envoyée au médecin par l'infirmier·ère (saisie reprise) */
-      envoiMedecin: brouillon ? { par: nom(c.infirmier_nom, c.infirmier_prenom) } : null,
+      envoiMedecin: brouillon?.envoyePar ? { par: nom(c.infirmier_nom, c.infirmier_prenom) } : null,
     };
   }
 
@@ -772,25 +787,29 @@ export class DoctorConsultationsService {
               (SELECT COUNT(*) FROM bulletin_examens b WHERE b.consultation_id = c.id) AS nb_examens,
               (SELECT COUNT(*) FROM arret_travails a WHERE a.consultation_id = c.id) AS nb_arrets,
               (SELECT COUNT(*) FROM fm_references fr WHERE fr.consultation_origine_id = c.id OR fr.consultation_destination_id = c.id) AS nb_references,
-              (SELECT COUNT(*) FROM fm_brouillons_consultation fb WHERE fb.consultation_id = c.id) AS nb_brouillons
+              (SELECT COUNT(*) FROM fm_references_patient frp WHERE frp.consultation_origine_id = c.id OR frp.consultation_destination_id = c.id) AS nb_ref_patient,
+              (SELECT COUNT(*) FROM fm_brouillons_consultation fb WHERE fb.consultation_id = c.id AND fb.envoye_par IS NOT NULL) AS nb_envois_medecin
          FROM consultations c WHERE c.id = ? AND c.deleted_at IS NULL LIMIT 1`,
       [consultationId],
     );
     if (!c) throw new NotFoundException('Consultation introuvable.');
     if (!this.attribuee(c, d)) throw new ForbiddenException("Cette consultation n'est pas attribuée à votre compte.");
     if (Number(c.status) === 1) throw new BadRequestException('Cette consultation est terminée : elle ne peut plus être annulée.');
-    const traces = ['nb_registres', 'nb_ordonnances', 'nb_examens', 'nb_arrets', 'nb_references', 'nb_brouillons'].some((k) => Number(c[k]) > 0);
+    const traces = ['nb_registres', 'nb_ordonnances', 'nb_examens', 'nb_arrets', 'nb_references', 'nb_ref_patient', 'nb_envois_medecin'].some((k) => Number(c[k]) > 0);
     if (traces) throw new BadRequestException('Cette consultation a déjà des éléments enregistrés : elle ne peut pas être annulée.');
+
+    // Supprime également le brouillon d'étapes enregistré (clic sur « Suivant »)
+    await this.db.query('DELETE FROM fm_brouillons_consultation WHERE consultation_id = ? AND envoye_par IS NULL', [c.id]);
 
     // Passage du jour créé par « Consulter » (même patient, même hôpital, même moment)
     await this.db.query(
       `DELETE FROM passage_patients
-        WHERE patient_id = ? AND hospital_id = ? AND date = CURDATE() AND libelle IN ('Consultation (médecin)', 'Consultation (infirmier)') AND created_at = ?
+        WHERE patient_id = ? AND hospital_id = ? AND libelle IN ('Consultation (médecin)', 'Consultation (infirmier)') AND created_at = ?
         ORDER BY id DESC LIMIT 1`,
       [c.patient_id, c.hospital_id, c.created_at],
     );
     await this.db.query('DELETE FROM consultations WHERE id = ? AND status = 0 LIMIT 1', [c.id]);
-    return { success: true, message: 'Consultation annulée.' };
+    return { success: true, message: 'Consultation et données enregistrées annulées.' };
   }
 
   /** Champs du formulaire curatif ↔ colonnes de registre_consultation_curatives */
@@ -879,19 +898,106 @@ export class DoctorConsultationsService {
     return Object.keys(reprise).length ? reprise : null;
   }
 
-  /** Saisie enregistrée par « Envoyer au médecin » (sans l'issue ni la justification) */
-  private async brouillon(consultationId: number): Promise<Record<string, unknown> | null> {
-    const [b] = await this.db.query('SELECT valeurs FROM fm_brouillons_consultation WHERE consultation_id = ? LIMIT 1', [consultationId]);
+  /** Saisie enregistrée en brouillon (clic sur « Suivant » ou « Envoyer au médecin »), sans l'issue ni la justification */
+  private async brouillon(consultationId: number): Promise<{
+    valeurs: Record<string, unknown>;
+    maternite: Record<string, string | null> | null;
+    naissance: unknown;
+    prescrire: { ordonnance: boolean | null; examens: boolean | null; arret: boolean | null } | null;
+    personnel: { matricule: string; nomPrenoms: string; contact: string } | null;
+    reponseExpertise: { avis?: string; consignes?: string } | null;
+    etape: number | null;
+    envoyePar: number | null;
+  } | null> {
+    const [b] = await this.db.query(
+      'SELECT valeurs, envoye_par FROM fm_brouillons_consultation WHERE consultation_id = ? LIMIT 1',
+      [consultationId],
+    );
     if (!b) return null;
     try {
-      const valeurs = JSON.parse(String(b.valeurs)) as Record<string, unknown>;
-      delete valeurs.modeSortie;
-      delete valeurs.justification;
-      // Valeurs vides ignorées : les constantes de la consultation restent
-      return Object.fromEntries(Object.entries(valeurs).filter(([, x]) => x !== null && x !== undefined && x !== ''));
+      const brut = JSON.parse(String(b.valeurs)) as Record<string, unknown>;
+      const maternite = brut._maternite && typeof brut._maternite === 'object' ? (brut._maternite as Record<string, string | null>) : null;
+      const naissance = brut._naissance ?? null;
+      const prescrire =
+        brut._prescrire && typeof brut._prescrire === 'object'
+          ? (brut._prescrire as { ordonnance: boolean | null; examens: boolean | null; arret: boolean | null })
+          : null;
+      const personnel =
+        brut._personnel && typeof brut._personnel === 'object'
+          ? (brut._personnel as { matricule: string; nomPrenoms: string; contact: string })
+          : null;
+      const reponseExpertise =
+        brut._reponseExpertise && typeof brut._reponseExpertise === 'object'
+          ? (brut._reponseExpertise as { avis?: string; consignes?: string })
+          : null;
+      const etape = typeof brut._etape === 'number' ? brut._etape : null;
+      delete brut._maternite;
+      delete brut._naissance;
+      delete brut._prescrire;
+      delete brut._personnel;
+      delete brut._reponseExpertise;
+      delete brut._etape;
+      delete brut.modeSortie;
+      delete brut.justification;
+      // Valeurs vides ignorées pour ne pas écraser les constantes déjà prises sur la consultation
+      const valeurs = Object.fromEntries(Object.entries(brut).filter(([, x]) => x !== null && x !== undefined && x !== ''));
+      return {
+        valeurs,
+        maternite,
+        naissance,
+        prescrire,
+        personnel,
+        reponseExpertise,
+        etape,
+        envoyePar: b.envoye_par ? Number(b.envoye_par) : null,
+      };
     } catch {
       return null;
     }
+  }
+
+  /**
+   * Sauvegarde progressive d'une consultation en cours (clic sur « Suivant »), côté médecin comme infirmier·ère.
+   * Les données saisies sont conservées dans `fm_brouillons_consultation` (et le motif/constantes reflétés sur la consultation)
+   * afin qu'en revenant sur la consultation, les étapes déjà renseignées soient pré-remplies.
+   */
+  async sauvegarderBrouillon(
+    userId: number,
+    consultationId: number,
+    valeurs: Record<string, unknown> | undefined,
+    role: 'doctor' | 'infirmier' = 'doctor',
+  ) {
+    const d = await this.acteur(userId, role);
+    const [c] = await this.db.query(
+      'SELECT id, status, doctor_id, infirmier_id, hospital_id FROM consultations WHERE id = ? AND deleted_at IS NULL LIMIT 1',
+      [consultationId],
+    );
+    if (!c) throw new NotFoundException('Consultation introuvable.');
+    if (!this.attribuee(c, d)) throw new ForbiddenException("Cette consultation n'est pas attribuée à votre compte.");
+    if (Number(c.status) === 1) throw new BadRequestException('Cette consultation est déjà terminée.');
+
+    const v = valeurs && typeof valeurs === 'object' ? valeurs : {};
+    const json = JSON.stringify(v);
+    if (json.length > 500_000) throw new BadRequestException('Saisie trop volumineuse.');
+    const txt = (k: string) => (typeof v[k] === 'string' && (v[k] as string).trim() ? (v[k] as string).trim().slice(0, 191) : null);
+    const now = laravelNow();
+
+    await this.db.query(
+      `UPDATE consultations
+          SET motif_consultation = COALESCE(?, motif_consultation),
+              poids = COALESCE(?, poids), taille = COALESCE(?, taille), imc = COALESCE(?, imc), temperature = COALESCE(?, temperature),
+              tension_arterielle = COALESCE(?, tension_arterielle), pouls = COALESCE(?, pouls), saturation_oxygene = COALESCE(?, saturation_oxygene),
+              updated_at = ?
+        WHERE id = ? AND status = 0`,
+      [txt('motif'), txt('poids'), txt('taille'), txt('imc'), txt('temperature'), txt('tension'), txt('pouls'), txt('saturation'), now, c.id],
+    );
+    await this.db.query(
+      `INSERT INTO fm_brouillons_consultation (consultation_id, valeurs, envoye_par, doctor_id, created_at, updated_at)
+       VALUES (?, ?, NULL, NULL, UTC_TIMESTAMP(), UTC_TIMESTAMP())
+       ON DUPLICATE KEY UPDATE valeurs = VALUES(valeurs), updated_at = UTC_TIMESTAMP()`,
+      [c.id, json],
+    );
+    return { success: true };
   }
 
   /**
@@ -2028,6 +2134,76 @@ export class DoctorConsultationsService {
     return rows.map((r) => this.presenterResultat(r));
   }
 
+  /** Liste des réponses de télé-expertise envoyées par l'agent connecté (en tant qu'expert) */
+  async reponsesExpertiseEnvoyees(userId: number, role: 'doctor' | 'infirmier' = 'doctor') {
+    const d = await this.acteur(userId, role);
+    const whereExpert = role === 'infirmier' ? 'fr.infirmier_destination_id = ?' : '(fr.doctor_destination_id = ? OR fr.resultat_par = ?)';
+    const params = role === 'infirmier' ? [d.id] : [d.id, d.id];
+    const rows: Ligne[] = await this.db.query(
+      `SELECT fr.consultation_origine_id, fr.type, fr.urgence, fr.motif,
+              fr.resultat_avis, fr.resultat_conduite,
+              DATE_FORMAT(fr.created_at, '%Y-%m-%dT%H:%i:%sZ') AS demande_le,
+              DATE_FORMAT(fr.echeance, '%Y-%m-%dT%H:%i:%sZ') AS echeance,
+              DATE_FORMAT(fr.resultat_le, '%Y-%m-%dT%H:%i:%sZ') AS resultat_le,
+              DATE_FORMAT(fr.resultat_lu_le, '%Y-%m-%dT%H:%i:%sZ') AS resultat_lu_le,
+              (fr.resultat_le IS NOT NULL AND (fr.echeance IS NULL OR fr.resultat_le <= fr.echeance)) AS dans_delai,
+              o.code_consultation, p.id AS patient_id, p.code_patient, p.gender, p.birth_date, p.img_url,
+              pu.name AS patient_nom, pu.prenom AS patient_prenom,
+              COALESCE(rs.libelle, ds.libelle) AS service,
+              odu.name AS req_doc_nom, odu.prenom AS req_doc_prenom,
+              oiu.name AS req_inf_nom, oiu.prenom AS req_inf_prenom,
+              oh.label AS hopital_demandeur,
+              (SELECT COUNT(*) FROM fm_documents_references dr WHERE dr.consultation_id = fr.consultation_origine_id AND dr.nature = 'resultat') AS nb_documents
+         FROM fm_references fr
+         JOIN consultations o ON o.id = fr.consultation_origine_id AND o.deleted_at IS NULL
+         JOIN patients p ON p.id = o.patient_id
+         JOIN users pu ON pu.id = p.user_id
+         LEFT JOIN services rs ON rs.id = fr.service_id
+         LEFT JOIN doctors dd ON dd.id = COALESCE(fr.resultat_par, fr.doctor_destination_id)
+         LEFT JOIN service_hospitals dsh ON dsh.id = dd.service_hospital_id
+         LEFT JOIN services ds ON ds.id = dsh.service_id
+         LEFT JOIN doctors od ON od.id = COALESCE(fr.doctor_origine_id, o.doctor_id)
+         LEFT JOIN users odu ON odu.id = od.user_id
+         LEFT JOIN infirmiers oi ON oi.id = o.infirmier_id
+         LEFT JOIN users oiu ON oiu.id = oi.user_id
+         LEFT JOIN hospitals oh ON oh.id = COALESCE(fr.hospital_id, o.hospital_id)
+        WHERE ${whereExpert} AND fr.resultat_le IS NOT NULL
+        ORDER BY fr.resultat_le DESC
+        LIMIT 500`,
+      params,
+    );
+    return rows.map((r) => ({
+      origineId: Number(r.consultation_origine_id),
+      code: texte(r.code_consultation) ?? `CONS-${r.consultation_origine_id}`,
+      externe: r.type === 'externe',
+      urgente: Number(r.urgence) === 1,
+      demandeLe: texte(r.demande_le),
+      echeance: texte(r.echeance),
+      resultatLe: texte(r.resultat_le),
+      dansDelai: Number(r.dans_delai) === 1,
+      lu: !!r.resultat_lu_le,
+      motif: texte(r.motif),
+      conduite: texte(r.resultat_conduite),
+      avis: texte(r.resultat_avis),
+      service: texte(r.service),
+      requerant: r.req_doc_nom
+        ? `Dr ${String(nom(r.req_doc_nom, r.req_doc_prenom)).replace(/^dr\.?\s*/i, '')}`
+        : r.req_inf_nom
+          ? `${nom(r.req_inf_nom, r.req_inf_prenom)} (infirmier·ère)`
+          : null,
+      hopitalDemandeur: texte(r.hopital_demandeur),
+      documents: Number(r.nb_documents ?? 0),
+      patient: {
+        id: Number(r.patient_id),
+        code: texte(r.code_patient) ?? '—',
+        nom: nom(r.patient_nom, r.patient_prenom) ?? '—',
+        genre: texte(r.gender),
+        dateNaissance: texte(r.birth_date),
+        imgUrl: texte(r.img_url),
+      },
+    }));
+  }
+
   /** Badge du menu : résultats reçus non lus */
   async resultatsNonLus(userId: number, role: 'doctor' | 'infirmier' = 'doctor') {
     const { filtre, id } = await this.demandeur(userId, role);
@@ -2273,38 +2449,8 @@ export class DoctorConsultationsService {
       }
     }
 
-    // Consultation prénatale / postnatale : champs du registre de maternité (seulement pour la prestation correspondante)
-    let maternite: { type: TypeMaternite; valeurs: Record<string, string | null> } | null = null;
-    if (dto.maternite) {
-      const [ps] = await this.db.query(
-        `SELECT ps.libelle FROM prestation_hospitals ph JOIN prestation_services ps ON ps.id = ph.prestation_service_id WHERE ph.id = ? LIMIT 1`,
-        [c.prestation_hospital_id],
-      );
-      const type = typeMaternite(ps?.libelle);
-      if (!type) throw new BadRequestException('Cette consultation n’est ni prénatale ni postnatale.');
-      const valeurs = nettoyerMaternite(type, dto.maternite);
-      if (valeurs.date_prochain_rdv && !/^\d{2}\/\d{2}\/\d{4}$/.test(valeurs.date_prochain_rdv)) throw new BadRequestException('Date du prochain rendez-vous invalide.');
-      maternite = { type, valeurs };
-    }
-
-    // Accouchement : déclaration de naissance (vérifiée AVANT toute écriture : tables MyISAM)
-    let mere: Ligne | null = null;
-    if (dto.naissance) {
-      if (maternite?.type !== 'accouchement') throw new BadRequestException('La déclaration de naissance se fait avec le formulaire d’accouchement.');
-      [mere] = await this.db.query(
-        `SELECT p.id, p.code_patient, p.gender, p.telephone, p.nbre_enfant, u.name, u.prenom, h.localite, h.id AS hopital_id
-           FROM patients p JOIN users u ON u.id = p.user_id JOIN hospitals h ON h.id = ?
-          WHERE p.id = ? LIMIT 1`,
-        [d.hospital_id, c.patient_id],
-      );
-      if (!mere) throw new NotFoundException('Patiente introuvable.');
-      if (String(mere.gender ?? '').toLowerCase() === 'masculin') throw new BadRequestException('Un homme ne peut pas accoucher : vérifiez le dossier de la patiente.');
-      const naissance = new Date(`${dto.naissance.date}T12:00:00`);
-      if (isNaN(naissance.getTime()) || naissance.getTime() > Date.now() + 86400000) throw new BadRequestException('La date de naissance ne peut pas être dans le futur.');
-      if (dto.naissance.enfants.some((e) => /mort/i.test(e.etat))) throw new BadRequestException('Un mort-né ne fait pas l’objet d’une déclaration de naissance.');
-      const [deja] = await this.db.query("SELECT id FROM declarations WHERE consultation_id = ? AND type = 'birth' LIMIT 1", [consultationId]);
-      if (deja) throw new BadRequestException('La naissance de cet accouchement a déjà été déclarée.');
-    }
+    // Formulaire standard uniquement : tous les enregistrements passent par le registre curatif standard
+    const mere: Ligne | null = null;
 
     // Ordonnance : médicament de la liste (drugId) ou saisi librement (nom)
     const medicaments = (dto.medicaments ?? []).filter((m) => m.drugId || m.nom);
@@ -2506,15 +2652,12 @@ export class DoctorConsultationsService {
       const res = await this.db.query(
         `INSERT INTO registres (code, type_consultation, consultation_id, issue_consultation, issue_consultation_justification, created_at, updated_at)
          VALUES (?, ?, ?, ?, ?, ?, ?)`,
-        [`RE${suffixe}`, maternite ? MATERNITE[maternite.type].typeRegistre : 'consultation curative', consultationId, issue, dto.justification ?? null, now, now],
+        [`RE${suffixe}`, 'consultation curative', consultationId, issue, dto.justification ?? null, now, now],
       );
       registre = { id: res.insertId };
     }
 
-    // 3. Registre de la consultation (updateOrCreate) : maternité (CPN / postnatale) ou curatif
-    if (maternite) {
-      await this.enregistrerMaternite(maternite.type, registre.id, maternite.valeurs, c, now);
-    } else {
+    // 3. Registre curatif standard (updateOrCreate)
     const curative: Record<string, string | null> = {
       motif_consultation: dto.motif,
       hta: dto.hta ?? null,
@@ -2570,7 +2713,6 @@ export class DoctorConsultationsService {
          VALUES (?, ${cols.map(() => '?').join(', ')}, ?, ?)`,
         [registre.id, ...cols.map((k) => curative[k]), now, now],
       );
-    }
     }
 
     // 4. Ordonnance externe (remplace l'éventuelle précédente)
@@ -2854,9 +2996,33 @@ export class DoctorConsultationsService {
         );
         const [a, mo, j] = dto.teleDate!.split('-');
         messageTele = `${DoctorConsultationsService.messageDiffusion('Téléconsultation', teleCible)} Prévue le ${j}/${mo}/${a} à ${dto.teleHeure}.`;
+        void smsDemandeTelemedecine(this.db, {
+          type: 'teleconsultation',
+          externe: teleCible.externe,
+          demandeur: auteur,
+          demandeurUserId: userId,
+          hopitalOrigineId: Number(c.hospital_id ?? d.hospital_id),
+          datePrevue: dto.teleDate,
+          heurePrevue: dto.teleHeure,
+          serviceId: teleCible.serviceId,
+          serviceNom: teleCible.serviceNom,
+          hopitalDestinationId: teleCible.hopitalId,
+          districtOrigine: teleCible.district,
+          horsDistrict: teleCible.horsDistrict,
+        });
       } else {
         const [a, mo, j] = dto.teleDate!.split('-');
         messageTele = `Téléconsultation programmée avec ${/^dr\.?\s/i.test(teleMedecin!.nom) ? teleMedecin!.nom : `Dr ${teleMedecin!.nom}`} le ${j}/${mo}/${a} à ${dto.teleHeure}.`;
+        void smsDemandeTelemedecine(this.db, {
+          type: 'teleconsultation',
+          externe: !!teleCible?.externe,
+          demandeur: auteur,
+          demandeurUserId: userId,
+          hopitalOrigineId: Number(c.hospital_id ?? d.hospital_id),
+          datePrevue: dto.teleDate,
+          heurePrevue: dto.teleHeure,
+          doctorDestinataireId: teleMedecin!.id,
+        });
       }
     }
 
@@ -2982,6 +3148,25 @@ export class DoctorConsultationsService {
           dto.justification ?? null,
         ],
       );
+      const auteurExpertise = infirmier
+        ? `Inf. ${nom(d.name, d.prenom) ?? ''}`.trim()
+        : `Dr ${String(nom(d.name, d.prenom) ?? '').replace(/^dr\.?\s*/i, '')}`;
+      void smsDemandeTelemedecine(this.db, {
+        type: 'teleexpertise',
+        externe: dto.modeSortie === 'refere-externe',
+        urgente: !!dto.referenceUrgente,
+        demandeur: auteurExpertise,
+        demandeurUserId: userId,
+        hopitalOrigineId: Number(c.hospital_id ?? d.hospital_id),
+        datePrevue: dto.referenceDate ?? null,
+        heurePrevue: dto.referenceHeure ?? null,
+        doctorDestinataireId: destinataire ? Number(destinataire.id) : null,
+        serviceId: serviceReference,
+        serviceNom: serviceReferenceNom,
+        hopitalDestinationId: destinataire ? Number(destinataire.hospital_id) : hopitalReference,
+        districtOrigine: referenceDistrict,
+        horsDistrict: referenceHorsDistrict,
+      });
     }
 
     // 10. Déclaration de naissance (accouchement) : dossiers des nouveau-nés + déclaration → certificat de naissance
@@ -3003,6 +3188,9 @@ export class DoctorConsultationsService {
         ],
       );
     }
+
+    // 12. Consultation finalisée : nettoyage de l'éventuel brouillon d'étapes
+    await this.db.query('DELETE FROM fm_brouillons_consultation WHERE consultation_id = ?', [consultationId]);
 
     return {
       success: true,
@@ -3264,6 +3452,22 @@ export class DoctorConsultationsService {
           dto.justification,
         ],
       );
+      void smsDemandeTelemedecine(this.db, {
+        type: 'teleexpertise',
+        externe: dto.modeSortie === 'refere-externe',
+        urgente: !!dto.referenceUrgente,
+        demandeur: auteur,
+        demandeurUserId: userId,
+        hopitalOrigineId: Number(c.hospital_id ?? d.hospital_id),
+        datePrevue: dto.referenceDate ?? null,
+        heurePrevue: dto.referenceHeure ?? null,
+        doctorDestinataireId: destinataire ? Number(destinataire.id) : null,
+        serviceId: serviceReference,
+        serviceNom: serviceReferenceNom,
+        hopitalDestinationId: destinataire ? Number(destinataire.hospital_id) : hopitalReference,
+        districtOrigine: referenceDistrict,
+        horsDistrict: referenceHorsDistrict,
+      });
     }
 
     // 3B. Téléconsultation (interne / externe)
@@ -3332,8 +3536,32 @@ export class DoctorConsultationsService {
           ],
         );
         message = `${DoctorConsultationsService.messageDiffusion('Téléconsultation', teleCible)} Prévue le ${j}/${mo}/${a} à ${dto.teleHeure}.`;
+        void smsDemandeTelemedecine(this.db, {
+          type: 'teleconsultation',
+          externe: teleCible.externe,
+          demandeur: auteur,
+          demandeurUserId: userId,
+          hopitalOrigineId: Number(c.hospital_id ?? d.hospital_id),
+          datePrevue: dto.teleDate,
+          heurePrevue: dto.teleHeure,
+          serviceId: teleCible.serviceId,
+          serviceNom: teleCible.serviceNom,
+          hopitalDestinationId: teleCible.hopitalId,
+          districtOrigine: teleCible.district,
+          horsDistrict: teleCible.horsDistrict,
+        });
       } else {
         message = `Téléconsultation programmée avec ${/^dr\.?\s/i.test(teleMedecin!.nom) ? teleMedecin!.nom : `Dr ${teleMedecin!.nom}`} le ${j}/${mo}/${a} à ${dto.teleHeure}.`;
+        void smsDemandeTelemedecine(this.db, {
+          type: 'teleconsultation',
+          externe: teleCible.externe,
+          demandeur: auteur,
+          demandeurUserId: userId,
+          hopitalOrigineId: Number(c.hospital_id ?? d.hospital_id),
+          datePrevue: dto.teleDate,
+          heurePrevue: dto.teleHeure,
+          doctorDestinataireId: teleMedecin!.id,
+        });
       }
     }
 

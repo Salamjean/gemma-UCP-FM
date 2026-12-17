@@ -11,7 +11,7 @@ import { RolesGuard } from '../../auth/roles.guard';
 import { VerifierPersonnelDto } from '../../infirmier/gestion-patients/dto/completer-prescriptions.dto';
 import { DoctorConsultationsService } from './consultations.service';
 import { ProgrammationTelemedecineDto, ProgrammationTelemedecineService } from './programmation.service';
-import { ConsultationCurativeDto, EnvoiMedecinDto, ModifierIssueDto } from './dto/consultation.dto';
+import { BrouillonConsultationDto, ConsultationCurativeDto, EnvoiMedecinDto, ModifierIssueDto } from './dto/consultation.dto';
 
 type Req_ = Request & { user: JwtPayload };
 
@@ -91,6 +91,12 @@ export class InfirmierConsultationMedicaleController {
   @Get('resultats-expertise/non-lus')
   resultatsNonLus(@Req() req: Req_) {
     return this.service.resultatsNonLus(req.user.sub, 'infirmier');
+  }
+
+  /** Réponses d'expertise envoyées par cet infirmier (en tant qu'expert) */
+  @Get('resultats-expertise/envoyees')
+  reponsesExpertiseEnvoyees(@Req() req: Req_) {
+    return this.service.reponsesExpertiseEnvoyees(req.user.sub, 'infirmier');
   }
 
   /** Fiche du résultat (marque le résultat comme lu) */
@@ -234,6 +240,12 @@ export class InfirmierConsultationMedicaleController {
   @Delete(':id/references/:docId')
   supprimerReference(@Req() req: Req_, @Param('id', ParseIntPipe) id: number, @Param('docId') docId: string) {
     return this.service.supprimerReference(req.user.sub, id, docId, 'infirmier', identiteDepuisRequete(req));
+  }
+
+  /** POST …/consultations-medicales/:id/brouillon → sauvegarde progressive d'une étape (clic sur « Suivant ») */
+  @Post(':id/brouillon')
+  sauvegarderBrouillon(@Req() req: Req_, @Param('id', ParseIntPipe) id: number, @Body() dto: BrouillonConsultationDto) {
+    return this.service.sauvegarderBrouillon(req.user.sub, id, dto.valeurs, 'infirmier');
   }
 
   @Get(':id')

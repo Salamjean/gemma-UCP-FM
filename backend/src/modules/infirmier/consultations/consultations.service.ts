@@ -5,6 +5,7 @@ import {
 } from '@nestjs/common';
 import { InjectDataSource } from '@nestjs/typeorm';
 import { disponibiliteLe, type PermissionMedecin } from '../../../common/planning-medecin';
+import { smsDemandeTelemedecine } from '../../../common/sms';
 import { DataSource } from 'typeorm';
 
 type Ligne = Record<string, unknown>;
@@ -57,7 +58,7 @@ export class InfirmierConsultationsService {
 
   /** Consultations du jour en attente (today) - status_inf = 0 */
   async today(userId: number) {
-    const { infirmierId, hospitalId } = await this.getInfirmier(userId);
+    const { infirmierId, hospitalId, hospitalLabel } = await this.getInfirmier(userId);
 
     const rows: Ligne[] = await this.db.query(
       `SELECT c.id, c.code_consultation, c.date_consultation, c.created_at,
@@ -93,7 +94,7 @@ export class InfirmierConsultationsService {
 
   /** Toutes les consultations sans filtre (all) - non terminées côté infirmier (status_inf = 0) */
   async all(userId: number) {
-    const { infirmierId, hospitalId } = await this.getInfirmier(userId);
+    const { infirmierId, hospitalId, hospitalLabel } = await this.getInfirmier(userId);
 
     const rows: Ligne[] = await this.db.query(
       `SELECT c.id, c.code_consultation, c.date_consultation, c.created_at,
@@ -128,7 +129,7 @@ export class InfirmierConsultationsService {
 
   /** Historique des consultations (history) */
   async history(userId: number) {
-    const { infirmierId, hospitalId } = await this.getInfirmier(userId);
+    const { infirmierId, hospitalId, hospitalLabel } = await this.getInfirmier(userId);
 
     const rows: Ligne[] = await this.db.query(
       `SELECT c.id, c.code_consultation, c.date_consultation, c.created_at,
@@ -388,7 +389,7 @@ export class InfirmierConsultationsService {
 
   /** Enregistrement du formulaire des constantes et orientation */
   async enregistrerConstantes(userId: number, dto: EnregistrerConstantesDto) {
-    const { infirmierId, hospitalId } = await this.getInfirmier(userId);
+    const { infirmierId, hospitalId, hospitalLabel } = await this.getInfirmier(userId);
 
     const [cons] = await this.db.query(
       `SELECT id, status, status_inf, call_channel, tension_arterielle, temperature, poids, pouls
@@ -512,6 +513,21 @@ export class InfirmierConsultationsService {
       message = 'Soins administrés et consultation clôturée avec succès.';
     } else if (orientation === 'teleconsultation') {
       message = 'Téléconsultation programmée avec succès.';
+      if (doctorId) {
+        const [iu] = await this.db.query('SELECT name, prenom FROM users WHERE id = ? LIMIT 1', [userId]);
+        const demandeur = `Inf. ${[iu?.name, iu?.prenom].filter(Boolean).join(' ').trim() || 'soignant'}`;
+        void smsDemandeTelemedecine(this.db, {
+          type: 'teleconsultation',
+          externe: Boolean(dto.teleconsultation_hospital_id && Number(dto.teleconsultation_hospital_id) !== hospitalId),
+          demandeur,
+          demandeurUserId: userId,
+          hopitalOrigineId: hospitalId,
+          hopitalDemandeur: hospitalLabel,
+          datePrevue: dto.desired_date ?? null,
+          heurePrevue: dto.desired_time ?? null,
+          doctorDestinataireId: Number(doctorId),
+        });
+      }
     } else if (orientation === 'urgence') {
       message = "Appel d'urgence et signalement prioritaire enregistrés.";
     }

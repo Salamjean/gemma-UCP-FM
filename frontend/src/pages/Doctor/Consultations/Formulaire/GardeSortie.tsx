@@ -81,12 +81,14 @@ export function quitter(sortie: Sortie, navigate: NavigateFunction) {
 export function FenetreQuitter({
   ouvert,
   enCours,
+  aBrouillon = false,
   onAnnulerConsultation,
   onGarder,
   onRester,
 }: {
   ouvert: boolean;
   enCours: boolean;
+  aBrouillon?: boolean;
   onAnnulerConsultation: () => void;
   onGarder: () => void;
   onRester: () => void;
@@ -108,7 +110,11 @@ export function FenetreQuitter({
               <FaExclamationTriangle />
             </span>
             <h2 id="quitter-titre">Annuler la consultation ?</h2>
-            <p>Vous quittez la page sans avoir choisi d’issue. Voulez-vous annuler cette consultation ? Le patient redeviendra comme avant, sans consultation ouverte.</p>
+            <p>
+              {aBrouillon
+                ? 'Vous quittez la page sans avoir choisi d’issue. « Oui, annuler » supprimera cette consultation et les étapes déjà enregistrées ; « Non, la garder ouverte » conservera vos données pour y revenir plus tard.'
+                : 'Vous quittez la page sans avoir choisi d’issue. Voulez-vous annuler cette consultation ? Le patient redeviendra comme avant, sans consultation ouverte.'}
+            </p>
             <div className={s.boutons}>
               <button type="button" className={s.danger} onClick={onAnnulerConsultation} disabled={enCours}>
                 {enCours ? 'Annulation…' : 'Oui, annuler la consultation'}

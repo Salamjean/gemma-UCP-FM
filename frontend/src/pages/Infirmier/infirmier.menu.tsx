@@ -14,7 +14,7 @@ import type { RoleSpace } from '../../layouts/DashboardLayout/types';
 import { apiReferencement, apiReferes, apiResultatsExpertise, apiTeleconsultationsService, api } from '../../services/api';
 import { ReferencementInfirmier } from '../Doctor/Referencement';
 import { JoindreResultatInfirmier, RefereDetailInfirmier, ResumeExpertiseInfirmier } from '../Doctor/Referes';
-import { DocumentExpertiseInfirmier, ResultatExpertiseInfirmier, ResultatsExpertiseInfirmier } from '../Doctor/ResultatsExpertise';
+import { DocumentExpertiseInfirmier, ReponsesExpertiseEnvoyeesInfirmier, ResultatExpertiseInfirmier, ResultatsExpertiseInfirmier } from '../Doctor/ResultatsExpertise';
 import { ProgrammerTelemedecineInfirmier } from '../Doctor/Telemedecine/Programmer';
 import type { AuthUser } from '../../types';
 import { AffecterPatient, ChoixInscription, InscriptionUrgence, InscrirePatient } from './Accueil';
@@ -142,6 +142,7 @@ export const infirmierSpace: RoleSpace = {
       element: <ResultatsExpertiseInfirmier />,
       badge: compterResultats,
       hiddenPages: [
+        { label: 'Réponses envoyées', path: 'resultats-expertise/envoyees', element: <ReponsesExpertiseEnvoyeesInfirmier /> },
         { label: 'Réponse', path: 'resultats-expertise/:origineId', element: <ResultatExpertiseInfirmier /> },
         // Prescriptions de l'expert (ordonnance, examens, arrêt) à imprimer / télécharger en PDF
         { label: 'Prescription de l’expert', path: 'resultats-expertise/:origineId/document/:type', element: <DocumentExpertiseInfirmier /> },

@@ -375,7 +375,11 @@ export default function CompleterPrescriptions({ espace, patientId, intervention
                             <input value={m.posologie ?? ''} onChange={(e) => majMed(i, { posologie: e.target.value || null })} placeholder="1 cp × 3 / jour" />
                           </label>
                           <label>
-                            <small>Quantité</small>
+                            <small>Durée</small>
+                            <input value={m.duree ?? ''} onChange={(e) => majMed(i, { duree: e.target.value || null })} placeholder="5 jours" />
+                          </label>
+                          <label>
+                            <small>Quantité (Unité de la forme galénique)</small>
                             <input
                               type="text"
                               inputMode="numeric"
@@ -387,10 +391,6 @@ export default function CompleterPrescriptions({ espace, patientId, intervention
                                 majMed(i, { quantite: n && n > 0 ? n : null });
                               }}
                             />
-                          </label>
-                          <label>
-                            <small>Durée</small>
-                            <input value={m.duree ?? ''} onChange={(e) => majMed(i, { duree: e.target.value || null })} placeholder="5 jours" />
                           </label>
                           <label>
                             <small>Voie</small>

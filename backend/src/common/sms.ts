@@ -1,4 +1,5 @@
 import { Logger } from '@nestjs/common';
+import { SQL_EN_PERMISSION } from './permission-en-cours';
 
 /**
  * ENVOI DE SMS — reprend Laravel : app/Repositories/SmsRepository.php (fournisseur 1smsafrica, API v3).
@@ -102,4 +103,238 @@ export function smsBienvenuePatient(p: { telephone: string; nom: string; prenom:
   const message = `Bienvenue sur GEMMA${identite}. Votre DM: ${p.codePatient}. L'application est disponible sur App Store et Play Store ou connectez-vous sur : ${lien}`;
   // Sans attendre : la réponse au soignant ne dépend pas du fournisseur SMS
   void envoyerSms(p.telephone, message);
+}
+
+export interface ParametresSmsTelemedecine {
+  type: 'teleexpertise' | 'teleconsultation';
+  externe: boolean;
+  urgente?: boolean;
+  demandeur: string;
+  demandeurUserId: number;
+  hopitalOrigineId: number;
+  hopitalDemandeur?: string | null;
+  datePrevue?: string | null;
+  heurePrevue?: string | null;
+  /** Personnel précis choisi (doctors.id) ; si absent, envoi à tout le personnel du service choisi */
+  doctorDestinataireId?: number | null;
+  serviceId?: number | null;
+  serviceNom?: string | null;
+  hopitalDestinationId?: number | null;
+  districtOrigine?: string | null;
+  horsDistrict?: boolean;
+}
+
+/**
+ * SMS envoyé lors d'une demande de télémédecine (télé-expertise ou téléconsultation) :
+ *  - si un personnel précis est choisi → SMS à ce personnel ;
+ *  - sinon (envoi au service) → SMS à tous les personnels actifs du service sélectionné
+ *    (médecins, sages-femmes et infirmiers) dans le périmètre visé (interne, hôpital cible, district ou DMHP).
+ * Ne bloque jamais l'action en cours et ne mentionne pas le nom du patient (confidentialité).
+ */
+export async function smsDemandeTelemedecine(
+  db: { query: (sql: string, params?: unknown[]) => Promise<any[]> },
+  p: ParametresSmsTelemedecine,
+): Promise<void> {
+  try {
+    let hopitalNom = p.hopitalDemandeur?.trim() || null;
+    if (!hopitalNom && p.hopitalOrigineId) {
+      const [h] = await db.query('SELECT label FROM hospitals WHERE id = ? LIMIT 1', [p.hopitalOrigineId]);
+      hopitalNom = h?.label ? String(h.label).trim() : null;
+    }
+
+    const contacts: string[] = [];
+
+    if (p.doctorDestinataireId) {
+      const [dest] = await db.query(
+        `SELECT d.contact
+           FROM doctors d
+          WHERE d.id = ? AND d.user_id <> ?
+            AND d.status = 0 AND d.\`delete\` = 0 AND d.deleted_at IS NULL
+            AND d.contact IS NOT NULL AND TRIM(d.contact) <> ''
+          LIMIT 1`,
+        [p.doctorDestinataireId, p.demandeurUserId],
+      );
+      if (dest?.contact) contacts.push(String(dest.contact));
+    } else if (p.serviceId) {
+      let filtreHopital = '';
+      const paramsHopital: unknown[] = [];
+
+      if (!p.externe) {
+        filtreHopital = 'h.id = ?';
+        paramsHopital.push(p.hopitalOrigineId);
+      } else if (p.hopitalDestinationId) {
+        filtreHopital = 'h.id = ?';
+        paramsHopital.push(p.hopitalDestinationId);
+      } else {
+        filtreHopital = 'h.is_ucp_fm = 1 AND h.deleted_at IS NULL AND h.id <> ?';
+        paramsHopital.push(p.hopitalOrigineId);
+        if (p.districtOrigine) {
+          if (p.horsDistrict) {
+            filtreHopital += ' AND (h.district_sanitaire IS NULL OR h.district_sanitaire <> ?)';
+          } else {
+            filtreHopital += ' AND h.district_sanitaire = ?';
+          }
+          paramsHopital.push(p.districtOrigine);
+        }
+      }
+
+      const [docs, infs] = await Promise.all([
+        db.query(
+          `SELECT DISTINCT d.contact
+             FROM doctors d
+             JOIN service_hospitals sh ON sh.id = d.service_hospital_id AND sh.service_id = ?
+             JOIN hospitals h ON h.id = d.hospital_id
+            WHERE d.user_id <> ?
+              AND d.status = 0 AND d.\`delete\` = 0 AND d.deleted_at IS NULL
+              AND d.contact IS NOT NULL AND TRIM(d.contact) <> ''
+              AND NOT ${SQL_EN_PERMISSION('d.user_id')}
+              AND ${filtreHopital}`,
+          [p.serviceId, p.demandeurUserId, ...paramsHopital],
+        ),
+        db.query(
+          `SELECT DISTINCT i.contact
+             FROM infirmiers i
+             JOIN hospitals h ON h.id = i.hospital_id
+            WHERE i.user_id <> ?
+              AND i.status = 0 AND i.\`delete\` = 0
+              AND i.contact IS NOT NULL AND TRIM(i.contact) <> ''
+              AND NOT ${SQL_EN_PERMISSION('i.user_id')}
+              AND (
+                EXISTS (SELECT 1 FROM service_hospitals sh WHERE sh.id = i.service_hospital_id AND sh.service_id = ?)
+                OR EXISTS (SELECT 1 FROM service_infirmiers si JOIN service_hospitals sh2 ON sh2.id = si.service_hospital_id WHERE si.infirmier_id = i.id AND sh2.service_id = ?)
+              )
+              AND ${filtreHopital}`,
+          [p.demandeurUserId, p.serviceId, p.serviceId, ...paramsHopital],
+        ),
+      ]);
+
+      for (const r of [...docs, ...infs]) {
+        if (r?.contact) contacts.push(String(r.contact));
+      }
+    }
+
+    // Dédoublonnage par numéro normalisé
+    const uniques = new Map<string, string>();
+    for (const c of contacts) {
+      const n = numeroSms(c);
+      if (n.length >= 10 && !uniques.has(n)) uniques.set(n, c);
+    }
+    if (!uniques.size) {
+      logger.log(`SMS télémédecine (${p.type}) : aucun numéro destinataire trouvé.`);
+      return;
+    }
+
+    const typeLibelle = p.type === 'teleexpertise' ? (p.urgente ? 'tele-expertise urgente (delai 30 min)' : 'tele-expertise') : 'teleconsultation';
+    const serviceTexte = !p.doctorDestinataireId && p.serviceNom ? ` pour le service ${p.serviceNom}` : '';
+    const hopitalTexte = hopitalNom ? ` (${hopitalNom})` : '';
+    let momentTexte = '';
+    if (!p.urgente && p.datePrevue) {
+      const m = /^(\d{4})-(\d{2})-(\d{2})/.exec(p.datePrevue);
+      const dateFr = m ? `${m[3]}/${m[2]}/${m[1]}` : p.datePrevue;
+      momentTexte = `, prevue le ${dateFr}${p.heurePrevue ? ` a ${p.heurePrevue}` : ''}`;
+    }
+    const message =
+      `GEMMA : Nouvelle demande de ${typeLibelle}${serviceTexte} adressee par ${p.demandeur}${hopitalTexte}${momentTexte}. ` +
+      'Connectez-vous a GEMMA pour la prendre en charge.';
+
+    const resultats = await Promise.allSettled([...uniques.values()].map((tel) => envoyerSms(tel, message)));
+    const envoyes = resultats.filter((r) => r.status === 'fulfilled' && r.value).length;
+    logger.log(`SMS télémédecine (${p.type}) : ${envoyes}/${uniques.size} envoyé(s).`);
+  } catch (e) {
+    logger.error(`SMS télémédecine non envoyé : ${e instanceof Error ? e.message : e}`);
+  }
+}
+
+export interface ParametresSmsReponseTeleexpertise {
+  origineId: number;
+  expertUserId: number;
+  expertRole: 'doctor' | 'infirmier';
+}
+
+/**
+ * SMS envoyé au personnel requérant lorsque l'expert envoie la réponse d'une télé-expertise.
+ * Priorise le contact du personnel saisi en compte de service (fm_consultations_personnel),
+ * sinon le contact du médecin/sage-femme ou de l'infirmier·ère à l'origine de la demande.
+ * Ne bloque jamais l'action en cours et ne mentionne pas le nom du patient (confidentialité).
+ */
+export async function smsReponseTeleexpertise(
+  db: { query: (sql: string, params?: unknown[]) => Promise<any[]> },
+  p: ParametresSmsReponseTeleexpertise,
+): Promise<void> {
+  try {
+    const [[demande], [expert]] = await Promise.all([
+      db.query(
+        `SELECT o.code_consultation,
+                fcp.contact AS personnel_contact,
+                od.contact AS doctor_contact, od.user_id AS doctor_user_id,
+                oi.contact AS infirmier_contact, oi.user_id AS infirmier_user_id
+           FROM fm_references fr
+           JOIN consultations o ON o.id = fr.consultation_origine_id
+           LEFT JOIN fm_consultations_personnel fcp ON fcp.consultation_id = o.id
+           LEFT JOIN doctors od ON od.id = COALESCE(fr.doctor_origine_id, o.doctor_id)
+                 AND od.status = 0 AND od.\`delete\` = 0 AND od.deleted_at IS NULL
+           LEFT JOIN infirmiers oi ON oi.id = o.infirmier_id
+                 AND fr.doctor_origine_id IS NULL AND o.doctor_id IS NULL
+                 AND oi.status = 0 AND oi.\`delete\` = 0
+          WHERE fr.consultation_origine_id = ?
+          LIMIT 1`,
+        [p.origineId],
+      ),
+      p.expertRole === 'infirmier'
+        ? db.query(
+            `SELECT u.name, u.prenom, h.label AS hopital
+               FROM infirmiers i
+               JOIN users u ON u.id = i.user_id
+               LEFT JOIN hospitals h ON h.id = i.hospital_id
+              WHERE i.user_id = ?
+              LIMIT 1`,
+            [p.expertUserId],
+          )
+        : db.query(
+            `SELECT u.name, u.prenom, h.label AS hopital
+               FROM doctors d
+               JOIN users u ON u.id = d.user_id
+               LEFT JOIN hospitals h ON h.id = d.hospital_id
+              WHERE d.user_id = ? AND d.deleted_at IS NULL
+              LIMIT 1`,
+            [p.expertUserId],
+          ),
+    ]);
+
+    if (!demande) return;
+
+    const contactPersonnel = demande.personnel_contact ? String(demande.personnel_contact).trim() : '';
+    const requerantUserId = demande.doctor_user_id ? Number(demande.doctor_user_id) : demande.infirmier_user_id ? Number(demande.infirmier_user_id) : null;
+    if (!contactPersonnel && requerantUserId === p.expertUserId) return;
+
+    const contact =
+      contactPersonnel ||
+      (demande.doctor_contact ? String(demande.doctor_contact).trim() : '') ||
+      (demande.infirmier_contact ? String(demande.infirmier_contact).trim() : '');
+
+    if (!contact) {
+      logger.log(`SMS réponse télé-expertise (#${p.origineId}) : aucun numéro trouvé pour le requérant.`);
+      return;
+    }
+
+    const nomComplet = `${expert?.name ?? ''} ${expert?.prenom ?? ''}`.trim();
+    const expertLibelle =
+      p.expertRole === 'infirmier'
+        ? nomComplet
+          ? `Inf. ${nomComplet}`
+          : 'un infirmier'
+        : nomComplet
+          ? `Dr ${nomComplet.replace(/^dr\.?\s*/i, '')}`
+          : 'un medecin';
+    const hopitalTexte = expert?.hopital ? ` (${String(expert.hopital).trim()})` : '';
+    const codeTexte = demande.code_consultation ? ` (${String(demande.code_consultation).trim()})` : '';
+
+    const message =
+      `GEMMA : La reponse a votre demande de tele-expertise${codeTexte} a ete envoyee par ${expertLibelle}${hopitalTexte}. ` +
+      `Consultez-la dans GEMMA (Reponses d'expertise).`;
+
+    await envoyerSms(contact, message);
+  } catch (e) {
+    logger.error(`SMS réponse télé-expertise non envoyé : ${e instanceof Error ? e.message : e}`);
+  }
 }

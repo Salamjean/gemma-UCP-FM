@@ -3,6 +3,7 @@ import { InjectDataSource } from '@nestjs/typeorm';
 import { DataSource } from 'typeorm';
 import { ajouterDocuments, compterDocuments, listerDocuments, lireDocument, verifierDocuments, type DocumentPrive } from '../../../common/documents-prives';
 import { laravelNow } from '../../../common/laravel';
+import { smsReponseTeleexpertise } from '../../../common/sms';
 import { DoctorConsultationsService } from '../consultations/consultations.service';
 
 type Ligne = Record<string, unknown>;
@@ -489,7 +490,37 @@ export class DoctorReferesService {
       await this.db.query('UPDATE fm_references SET resultat_avis = NULL, resultat_conduite = NULL, resultat_le = NULL, resultat_par = NULL WHERE id = ?', [o.reference_id]);
       throw e;
     }
+    void smsReponseTeleexpertise(this.db, { origineId, expertUserId: userId, expertRole: role });
     return { success: true, message: 'Réponse envoyée : le demandeur la retrouve dans « Réponses d’expertise ».' };
+  }
+
+  /** Modification des consignes et de l'avis d'une réponse déjà envoyée par l'expert */
+  async modifierResultat(
+    userId: number,
+    origineId: number,
+    avis: string | undefined,
+    conduite: string | undefined,
+    role: 'doctor' | 'infirmier' = 'doctor',
+  ) {
+    const o = await this.referenceAccessible(userId, origineId, role);
+    if (!o.pour_moi) throw new ForbiddenException('Seul l’agent sollicité peut modifier cette réponse.');
+    if (!o.resultat_le) throw new BadRequestException('Envoyez d’abord la réponse de la télé-expertise.');
+    const texteAvis = (avis ?? '').trim();
+    const texteConduite = (conduite ?? '').trim();
+    if (texteAvis.length > 10000 || texteConduite.length > 10000) {
+      throw new BadRequestException('Texte trop long (10 000 caractères maximum).');
+    }
+    if (!texteConduite && !texteAvis) {
+      const docs = await listerDocuments(this.db, origineId, 'resultat');
+      if (!docs.length) {
+        throw new BadRequestException('Veuillez renseigner les consignes au requérant ou un avis.');
+      }
+    }
+    await this.db.query(
+      'UPDATE fm_references SET resultat_avis = ?, resultat_conduite = ?, updated_at = UTC_TIMESTAMP() WHERE id = ?',
+      [texteAvis || null, texteConduite || null, o.reference_id],
+    );
+    return { success: true, message: 'Réponse de télé-expertise mise à jour avec succès.' };
   }
 
   /** Résultat déjà envoyé : l'expert ajoute des documents (ex. oublié à l'envoi) */

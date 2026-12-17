@@ -23,7 +23,7 @@ import { JoindreResultat, RefereDetail, Referes, ResumeExpertise } from './Refer
 import { Referencement } from './Referencement';
 import { Telemedecine } from './Telemedecine';
 import { ProgrammerTelemedecineMedecin } from './Telemedecine/Programmer';
-import { DocumentExpertiseMedecin, ResultatExpertiseMedecin, ResultatsExpertiseMedecin } from './ResultatsExpertise';
+import { DocumentExpertiseMedecin, ReponsesExpertiseEnvoyeesMedecin, ResultatExpertiseMedecin, ResultatsExpertiseMedecin } from './ResultatsExpertise';
 
 /** Badge du menu : télémédecines attribuées + téléconsultations et télé-expertises diffusées au service en attente */
 const compterTelemedecines = async () => {
@@ -116,6 +116,7 @@ export const doctorSpace: RoleSpace = {
       element: <ResultatsExpertiseMedecin />,
       badge: compterResultats,
       hiddenPages: [
+        { label: 'Réponses envoyées', path: 'resultats-expertise/envoyees', element: <ReponsesExpertiseEnvoyeesMedecin /> },
         { label: 'Réponse', path: 'resultats-expertise/:origineId', element: <ResultatExpertiseMedecin /> },
         // Prescriptions de l'expert (ordonnance, examens, arrêt) à imprimer / télécharger en PDF
         { label: 'Prescription de l’expert', path: 'resultats-expertise/:origineId/document/:type', element: <DocumentExpertiseMedecin /> },

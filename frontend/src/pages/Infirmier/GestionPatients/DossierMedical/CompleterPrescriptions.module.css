@@ -327,8 +327,9 @@
 
 .medChamps {
   display: grid;
-  grid-template-columns: 1.6fr 0.7fr 1fr 1.2fr;
+  grid-template-columns: minmax(0, 1.3fr) minmax(0, 0.8fr) minmax(225px, max-content) minmax(0, 0.95fr);
   gap: 8px;
+  align-items: end;
 }
 
 .medChamps label {
@@ -340,6 +341,7 @@
 .medChamps small {
   font-size: 0.7rem;
   color: var(--dash-muted);
+  white-space: nowrap;
 }
 
 .medChamps input,

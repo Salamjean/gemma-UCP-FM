@@ -56,9 +56,8 @@ import { FenetreQuitter, quitter, useGardeSortie } from './GardeSortie';
 import IssueReference, { referenceEnvoiDirect, referenceManque, referencePayload, referenceVide, type ReferenceSaisie } from './IssueReference';
 import IssueTelemedecine, { telemedecineManque, telemedecinePayload, telemedecineVide, type TelemedecineSaisie } from './IssueTelemedecine';
 import { ouvrirAppelVideo } from '../../../../components/AppelVideo';
-import FormulaireAccouchement, { ETAPES_ACCOUCHEMENT, naissanceVide, preparerNaissance, type NaissanceSaisie } from './FormulaireAccouchement';
-import FormulairePostnatal, { ETAPES_POSTNATALES } from './FormulairePostnatal';
-import FormulairePrenatal, { ETAPES_PRENATALES, type ValeursPrenatales } from './FormulairePrenatal';
+import { naissanceVide, preparerNaissance, type NaissanceSaisie } from './FormulaireAccouchement';
+import { type ValeursPrenatales } from './FormulairePrenatal';
 import { DocumentsReference, DocumentsRequerant, envoyerPieces, PiecesAJoindre, type PieceEnAttente } from './PiecesJointes';
 import { type ChampMasque, masquerConstante } from '../../../../services/saisieConstantes';
 import { REPERES } from '../../../../services/reperesConstantes';
@@ -217,6 +216,8 @@ export default function FormulaireConsultation() {
   const [erreur, setErreur] = useState(false);
   const [v, setV] = useState<Valeurs>(VALEURS_VIDES);
   const [etape, setEtape] = useState(0);
+  const [sauvegardeEtape, setSauvegardeEtape] = useState(false);
+  const [brouillonSauvegarde, setBrouillonSauvegarde] = useState(false);
   const [envoi, setEnvoi] = useState(false);
   const [confirmation, setConfirmation] = useState(false);
   // Fiche terminée (mode « Voir ») : modification ultérieure de l'issue pour transférer le dossier (télé-expertise, référence, téléconsultation)
@@ -270,25 +271,18 @@ export default function FormulaireConsultation() {
   // Étape 3 : pour chaque document, Oui / Non avant de le remplir (null = pas encore répondu)
   const [prescrire, setPrescrire] = useState<Record<DocPrescrit, boolean | null>>({ ordonnance: null, examens: null, arret: null });
   const haut = useRef<HTMLDivElement>(null);
-  // Consultation prénatale (CPN) ou postnatale : 3 étapes propres au registre de maternité, puis Prescriptions et Issue communes
+  // Formulaire de consultation standard uniquement pour tous les professionnels (médecin, sage-femme, laboratoire, infirmier…)
   const [pn, setPn] = useState<ValeursPrenatales>({});
-  const majPn = (k: string, val: string | null) => setPn((x) => ({ ...x, [k]: val }));
-  const prenatal = fiche?.type === 'prenatale';
-  const postnatal = fiche?.type === 'postnatale';
-  const accouchement = fiche?.type === 'accouchement';
-  const maternite = prenatal || postnatal || accouchement;
+  const prenatal = false;
+  const postnatal = false;
+  const accouchement = false;
+  const maternite = false;
   // Télé-expertise reçue (demandée par un médecin ou un infirmier·ère), résultat pas encore envoyé :
   // dernière étape « Résultat » (fournir un résultat au requérant ? avis, consignes, documents)
   const etapeResultat = !!fiche?.expertiseRecue && !fiche.expertiseRecue.resultatEnvoye && !fiche.lecture;
-  const etapesBase = prenatal
-    ? [...ETAPES_PRENATALES, ...ETAPES.slice(2)]
-    : postnatal
-      ? [...ETAPES_POSTNATALES, ...ETAPES.slice(2)]
-      : accouchement
-        ? [...ETAPES_ACCOUCHEMENT, ...ETAPES.slice(2)]
-        : ETAPES;
-  // Étapes propres au type de consultation (anamnèse / examen, ou registre de maternité), avant les Prescriptions
-  const E_CLINIQUE_FIN = accouchement ? 5 : maternite ? 3 : 2;
+  const etapesBase = ETAPES;
+  // Étapes cliniques du formulaire standard (Anamnèse, Constantes & examen) avant les Prescriptions
+  const E_CLINIQUE_FIN = 2;
   // Compte de service : étape « Personnel » juste avant « Issue »
   const etapePersonnel = !!fiche?.compteService || !!fiche?.personnelConsultant;
   // « Réponse » juste avant « Prescriptions », et « Personnel » (compte de service) juste avant « Issue »
@@ -329,15 +323,29 @@ export default function FormulaireConsultation() {
         setFiche(f);
         setReferences(f.references ?? []);
         setPn(f.maternite ?? {});
-        setNaissance(naissanceVide());
+        setNaissance(
+          f.brouillon?.naissance && typeof f.brouillon.naissance === 'object'
+            ? (f.brouillon.naissance as NaissanceSaisie)
+            : naissanceVide(),
+        );
         setPersonnel(
           f.personnelConsultant ?? { matricule: '', nomPrenoms: '', contact: '' },
         );
+        if (f.brouillon?.reponseExpertise) {
+          setAvisResultat(f.brouillon.reponseExpertise.avis ?? '');
+          setConsignesResultat(f.brouillon.reponseExpertise.consignes ?? '');
+        }
+        setBrouillonSauvegarde(!!f.brouillon);
         // Issue « reference » (référence du patient) : affichée sur la carte « Référence »
         setV({ ...VALEURS_VIDES, ...f.valeurs, modeSortie: f.valeurs.modeSortie === 'reference' ? 'envoi-medecin' : (f.valeurs.modeSortie ?? 'sortie') });
-        // Déjà renseigné → Oui ; fiche terminée sans le document → Non ; sinon à choisir
+        // Déjà renseigné → Oui ; fiche terminée sans le document → Non ; sinon brouillon ou à choisir
         const deja = (present: boolean) => (present ? true : f.lecture ? false : null);
-        setPrescrire({ ordonnance: deja(f.valeurs.medicaments.length > 0), examens: deja(f.valeurs.examens.length > 0), arret: deja(!!f.valeurs.arret) });
+        const bp = f.brouillon?.prescrire;
+        setPrescrire({
+          ordonnance: f.valeurs.medicaments.length > 0 ? true : (bp?.ordonnance ?? deja(false)),
+          examens: f.valeurs.examens.length > 0 ? true : (bp?.examens ?? deja(false)),
+          arret: f.valeurs.arret ? true : (bp?.arret ?? deja(false)),
+        });
       })
       .catch((e) => {
         if (!actif) return;
@@ -418,7 +426,8 @@ export default function FormulaireConsultation() {
     return null;
   };
 
-  const allerA = (n: number) => {
+  const allerA = async (n: number) => {
+    if (sauvegardeEtape) return;
     if (!lecture && n > etape && etape === 0 && !v.motif.trim()) {
       alerte.attention('Veuillez renseigner le motif de consultation.');
       return;
@@ -451,6 +460,28 @@ export default function FormulaireConsultation() {
         alerte.attention(message);
         return;
       }
+    }
+    // Enregistrement progressif de tout ce qui a été saisi lorsqu'on avance (« Suivant » ou étape suivante)
+    if (!lecture && fiche && n > etape) {
+      setSauvegardeEtape(true);
+      try {
+        await api.sauvegarderBrouillon(fiche.consultation.id, {
+          ...v,
+          imc: imcCalcule ?? v.imc,
+          ...(maternite ? { _maternite: pn } : {}),
+          ...(accouchement ? { _naissance: naissance } : {}),
+          _prescrire: prescrire,
+          ...(etapePersonnel ? { _personnel: personnel } : {}),
+          ...(etapeResultat ? { _reponseExpertise: { avis: avisResultat, consignes: consignesResultat } } : {}),
+          _etape: n,
+        });
+        setBrouillonSauvegarde(true);
+      } catch (err) {
+        alerte.echec(`Impossible d’enregistrer cette étape : ${messageErreur(err)}`);
+        setSauvegardeEtape(false);
+        return;
+      }
+      setSauvegardeEtape(false);
     }
     setEtape(n);
     haut.current?.scrollIntoView({ behavior: 'smooth', block: 'start' });
@@ -825,9 +856,16 @@ export default function FormulaireConsultation() {
     }
   };
 
-  // Garde de sortie : consultation neuve (« Consulter »), pas encore terminée ni envoyée au médecin
-  // (l'issue « Sortie » est présélectionnée : seule la fin réelle de la consultation lève la garde)
-  const gardeActive = annulable && !!fiche && !fiche.lecture && !envoi;
+  // Garde de sortie : consultation ouverte (« Consulter » ou avec brouillon d'étapes), pas encore terminée
+  // (exclut les dossiers reçus par envoi médecin, télé-expertise ou référence)
+  const gardeActive =
+    (annulable || brouillonSauvegarde) &&
+    !!fiche &&
+    !fiche.lecture &&
+    !envoi &&
+    !fiche.envoiMedecin &&
+    !fiche.expertiseRecue &&
+    !fiche.repriseReference;
   const gardeSortie = useGardeSortie(gardeActive);
   const garde = { ...gardeSortie, actif: gardeActive };
 
@@ -1034,30 +1072,7 @@ export default function FormulaireConsultation() {
             <AnimatePresence mode="wait" initial={false}>
               <motion.section key={etape} className={c.bloc} initial={{ opacity: 0, x: 16 }} animate={{ opacity: 1, x: 0 }} exit={{ opacity: 0, x: -16 }} transition={{ duration: 0.2 }}>
                 {/* ================= 1. ANAMNÈSE ================= */}
-                {prenatal && etape < E_CLINIQUE_FIN && <FormulairePrenatal partie={etape} v={pn} onChange={majPn} reprise={fiche.materniteReprise} />}
-                {postnatal && etape < E_CLINIQUE_FIN && (
-                  <FormulairePostnatal
-                    partie={etape}
-                    v={pn}
-                    onChange={majPn}
-                    reprise={fiche.materniteReprise}
-                    constantes={v as unknown as Record<string, string | null>}
-                    onConstante={(k, val) => setV((x) => ({ ...x, [k]: val }))}
-                  />
-                )}
-                {accouchement && etape < E_CLINIQUE_FIN && (
-                  <FormulaireAccouchement
-                    partie={etape}
-                    v={pn}
-                    onChange={majPn}
-                    reprise={fiche.materniteReprise}
-                    naissance={naissance}
-                    onNaissance={setNaissance}
-                    mere={patient.nom}
-                    declaration={fiche.naissance}
-                  />
-                )}
-                {!maternite && etape === 0 && (
+                {etape === 0 && (
                   <div className={s.sections}>
                     <div className={s.titreEtape}>
                       <FaClipboardList aria-hidden="true" />
@@ -1470,7 +1485,11 @@ export default function FormulaireConsultation() {
                                     <input value={m.posologie ?? ''} onChange={(e) => majMedicament(i, { posologie: e.target.value || null })} placeholder="1 cp × 3 / jour" />
                                   </label>
                                   <label>
-                                    <small>Quantité</small>
+                                    <small>Durée</small>
+                                    <input value={m.duree ?? ''} onChange={(e) => majMedicament(i, { duree: e.target.value || null })} placeholder="5 jours" />
+                                  </label>
+                                  <label>
+                                    <small>Quantité (Unité de la forme galénique)</small>
                                     <input
                                       type="text"
                                       inputMode="numeric"
@@ -1482,10 +1501,6 @@ export default function FormulaireConsultation() {
                                         majMedicament(i, { quantite: n && n > 0 ? n : null });
                                       }}
                                     />
-                                  </label>
-                                  <label>
-                                    <small>Durée</small>
-                                    <input value={m.duree ?? ''} onChange={(e) => majMedicament(i, { duree: e.target.value || null })} placeholder="5 jours" />
                                   </label>
                                   <label>
                                     <small>Voie</small>
@@ -1830,8 +1845,8 @@ export default function FormulaireConsultation() {
               Étape {etape + 1} sur {etapes.length}
             </span>
             {etape < etapes.length - 1 ? (
-              <button type="button" className={c.principal} onClick={() => allerA(etape + 1)}>
-                Suivant <FaArrowRight aria-hidden="true" />
+              <button type="button" className={c.principal} onClick={() => void allerA(etape + 1)} disabled={sauvegardeEtape}>
+                {sauvegardeEtape ? 'Enregistrement…' : 'Suivant'} <FaArrowRight aria-hidden="true" />
               </button>
             ) : lecture ? (
               fiche.peutModifierIssue && !editionIssue ? (
@@ -2030,6 +2045,7 @@ export default function FormulaireConsultation() {
       <FenetreQuitter
         ouvert={!!garde.sortie}
         enCours={annulation}
+        aBrouillon={brouillonSauvegarde}
         onRester={garde.fermer}
         onGarder={() => {
           const s2 = garde.sortie;

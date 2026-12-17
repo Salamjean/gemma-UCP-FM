@@ -242,11 +242,11 @@ export class InfirmierTeleconsultationsService {
          LEFT JOIN fm_teleconsultations_diffusees td ON td.consultation_id = c.id
          LEFT JOIN services ts ON ts.id = td.service_id
          LEFT JOIN hospitals th ON th.id = td.hospital_destination_id
-         LEFT JOIN hospitals toh ON toh.id = td.hospital_origine_id
          LEFT JOIN doctors tdod ON tdod.id = td.doctor_origine_id
          LEFT JOIN users tdu ON tdu.id = tdod.user_id
          LEFT JOIN infirmiers ti ON ti.id = td.infirmier_origine_id
          LEFT JOIN users tiu ON tiu.id = ti.user_id
+         LEFT JOIN hospitals toh ON toh.id = COALESCE(tdod.hospital_id, ti.hospital_id, c.hospital_id)
          LEFT JOIN infirmiers tpi ON tpi.id = td.pris_par_infirmier
          LEFT JOIN users tpiu ON tpiu.id = tpi.user_id
          LEFT JOIN hospitals tpih ON tpih.id = tpi.hospital_id
