@@ -139,7 +139,8 @@ export default function AffecterPatient({ espace = 'infirmier' }: { espace?: Esp
     }
   };
 
-  const residence = dossier?.residence ? options?.localites.find((l) => l.id === dossier.residence)?.nom ?? null : null;
+  const residence =
+    dossier?.residenceNom ?? (dossier?.residence ? options?.localites.find((l) => l.id === dossier.residence)?.nom ?? null : null);
   const lignesDossier: [string, string | null | undefined][] = dossier
     ? [
         ['N° de dossier', dossier.code ?? patient?.codePatient],

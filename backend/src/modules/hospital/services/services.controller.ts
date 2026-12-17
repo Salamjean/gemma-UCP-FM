@@ -54,7 +54,7 @@ export class ServicesController {
 
   @Put(':id')
   modifier(@Req() req: Req_, @Param('id', ParseIntPipe) id: number, @Body() dto: UpdateServiceDto) {
-    return this.service.modifier(req.user.sub, id, dto);
+    return this.service.modifier(req.user.sub, id, dto, req.user.role);
   }
 
   @Patch(':id/statut')

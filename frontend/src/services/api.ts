@@ -276,6 +276,7 @@ const agentSante = (prefixe: 'infirmier' | 'doctor' | 'regulateur') => ({
       const q = query.toString();
       return request<InfirmierPatientItem[]>(`/${prefixe}/patients/rechercher${q ? `?${q}` : ''}`);
     },
+    liste: () => request<InfirmierPatientItem[]>(`/${prefixe}/patients/liste`),
     optionsAccueil: () => request<OptionsAccueilInfirmier>(`/${prefixe}/patients/options-accueil`),
     inscrire: (data: InscriptionPatientSaisie) =>
       request<{ patientId: number; codePatient: string; consultationId: number | null; message: string }>(`/${prefixe}/patients`, {

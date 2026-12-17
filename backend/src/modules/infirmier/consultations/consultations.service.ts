@@ -180,8 +180,8 @@ export class InfirmierConsultationsService {
               p.profession AS patient_profession, p.telephone AS patient_telephone,
               p.num_cmu AS patient_num_cmu, p.no_assurance AS patient_no_assurance,
               p.address AS patient_adresse,
-              sp_nais.name AS lieu_naissance_nom,
-              sp_res.name AS residence_nom,
+              COALESCE(sp_nais.name, fpl.lieu_naissance_libre) AS lieu_naissance_nom,
+              COALESCE(sp_res.name, fpl.residence_libre) AS residence_nom,
               ${NOM_PATIENT} AS patient_nom,
               d.id AS current_doctor_id,
               ${NOM_MEDECIN} AS current_doctor_nom,
@@ -190,6 +190,7 @@ export class InfirmierConsultationsService {
          LEFT JOIN admissions a ON a.id = c.admission_id
          LEFT JOIN patients p ON p.id = c.patient_id
          LEFT JOIN users pu ON pu.id = p.user_id
+         LEFT JOIN fm_patients_localites fpl ON fpl.patient_id = p.id
          LEFT JOIN sub_prefectures sp_nais ON sp_nais.id = p.lieu_de_naissance_id
          LEFT JOIN sub_prefectures sp_res ON sp_res.id = p.residence_actuelle_id
          LEFT JOIN doctors d ON d.id = c.doctor_id

@@ -56,6 +56,11 @@ export class DoctorAgentController {
     return this.accueil.consulter(req.user.sub, id, contexteAudit(req));
   }
 
+  @Get('patients/liste')
+  liste(@Req() req: Req_) {
+    return this.patients.liste(req.user.sub);
+  }
+
   @Get('patients/rechercher')
   rechercher(@Req() req: Req_, @Query() params: RecherchePatientParams) {
     return this.patients.rechercher(req.user.sub, params);

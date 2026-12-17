@@ -309,6 +309,7 @@ export interface NouveauService {
 }
 
 export interface ModificationService {
+  libelle?: string;
   description?: string;
   actesExistants: { id: number; prix: number; description?: string }[];
   nouveauxActes: ActeSaisi[];
@@ -1411,7 +1412,9 @@ export interface InscriptionPatientSaisie {
   /** "AAAA-MM-JJ" */
   dateNaissance: string;
   lieuNaissance?: number;
+  lieuNaissanceLibre?: string;
   residence?: number;
+  residenceLibre?: string;
   pays: string;
   situationMatrimoniale?: string;
   telephone: string;
@@ -2258,7 +2261,10 @@ export interface PatientIdentite {
   profession: string | null;
   adresse: string | null;
   residence: number | null;
+  residenceLibre?: string | null;
+  residenceNom?: string | null;
   lieuNaissance: number | null;
+  lieuNaissanceLibre?: string | null;
   lieuNaissanceNom: string | null;
   urgenceNom: string | null;
   urgenceTelephone: string | null;
@@ -2277,13 +2283,18 @@ export interface MiseAJourPatientSaisie {
   nom?: string;
   prenom?: string;
   genre: 'masculin' | 'feminin';
+  dateNaissance?: string;
   telephone?: string;
+  telephonePartage?: boolean;
   contact2?: string;
   situationMatrimoniale?: string;
   numCmu?: string;
   profession?: string;
   adresse?: string;
+  lieuNaissance?: number;
+  lieuNaissanceLibre?: string;
   residence?: number;
+  residenceLibre?: string;
   urgenceNom?: string;
   urgenceTelephone?: string;
   urgenceLien?: string;

@@ -7,7 +7,7 @@ import { alerte, messageErreur } from '../../../../services/alertes';
 import { api } from '../../../../services/api';
 import c from '../../../../styles/espace.module.css';
 import type { ServiceHopital } from '../../../../types';
-import { baseHopital } from '../../../../services/contexteHopital';
+import { baseHopital, estAdminHopital } from '../../../../services/contexteHopital';
 import styles from './Liste.module.css';
 import ExportExcel from '../../../../components/ExportExcel';
 import { PaginationTableau, usePagination } from '../../../../components/Pagination';
@@ -175,7 +175,7 @@ export default function Liste() {
                       <Link to={`${baseHopital()}/services/${s.id}`} className={`${c.icone} ${c.iconeVoir}`} title="Voir la fiche du service" aria-label={`Voir ${s.libelle}`}>
                         <FaEye />
                       </Link>
-                      <Link to={`${baseHopital()}/services/${s.id}/modifier`} className={`${c.icone} ${styles.iconeModifier}`} title="Modifier les actes" aria-label={`Modifier ${s.libelle}`}>
+                      <Link to={`${baseHopital()}/services/${s.id}/modifier`} className={`${c.icone} ${styles.iconeModifier}`} title={estAdminHopital() ? 'Modifier le service et ses actes' : 'Modifier les actes'} aria-label={`Modifier ${s.libelle}`}>
                         <FaEdit />
                       </Link>
                       <button

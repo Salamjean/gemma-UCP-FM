@@ -192,13 +192,14 @@ export class InfirmierHospitalisationsService {
     const [h] = await this.db.query(
       `SELECT h.*, c.code_consultation, COALESCE(NULLIF(c.motif_consultation, ''), a.motif_consultation) AS motif_consultation,
               p.id AS patient_id, p.code_patient, p.gender, p.birth_date, p.telephone, p.img_url, p.num_cmu, p.no_assurance,
-              sr.name AS residence, pu.name AS patient_nom, pu.prenom AS patient_prenom,
+              COALESCE(sr.name, fpl.residence_libre) AS residence, pu.name AS patient_nom, pu.prenom AS patient_prenom,
               du.name AS medecin_nom, du.prenom AS medecin_prenom, s.libelle AS medecin_specialite
          FROM hospitalisations h
          JOIN consultations c ON c.id = h.consultation_id
          LEFT JOIN admissions a ON a.id = c.admission_id
          LEFT JOIN patients p ON p.id = c.patient_id
          LEFT JOIN users pu ON pu.id = p.user_id
+         LEFT JOIN fm_patients_localites fpl ON fpl.patient_id = p.id
          LEFT JOIN sub_prefectures sr ON sr.id = p.residence_actuelle_id
          LEFT JOIN doctors d ON d.id = h.doctor_id
          LEFT JOIN users du ON du.id = d.user_id

@@ -58,9 +58,12 @@ export class InfirmierDossierService {
     const ag = await this.agent(userId, role);
 
     const [p] = await this.db.query(
-      `SELECT p.*, u.name, u.prenom, u.email, sa.name AS residence, sn.name AS lieu_naissance
+      `SELECT p.*, u.name, u.prenom, u.email,
+              COALESCE(sa.name, fpl.residence_libre) AS residence,
+              COALESCE(sn.name, fpl.lieu_naissance_libre) AS lieu_naissance
          FROM patients p
          JOIN users u ON u.id = p.user_id
+         LEFT JOIN fm_patients_localites fpl ON fpl.patient_id = p.id
          LEFT JOIN sub_prefectures sa ON sa.id = p.residence_actuelle_id
          LEFT JOIN sub_prefectures sn ON sn.id = p.lieu_de_naissance_id
         WHERE p.id = ? AND p.deleted_at IS NULL LIMIT 1`,
@@ -464,8 +467,9 @@ export class InfirmierDossierService {
     const [c] = await this.db.query(
       `SELECT c.id, c.code_consultation, c.created_at, c.status,
               COALESCE(NULLIF(c.motif_consultation, ''), a.motif_consultation) AS motif,
-              p.code_patient, p.gender, p.birth_date, p.telephone, pu.name AS patient_nom, pu.prenom AS patient_prenom, sr.name AS residence,
-              p.address AS patient_adresse, sn.name AS patient_lieu_naissance,
+              p.code_patient, p.gender, p.birth_date, p.telephone, pu.name AS patient_nom, pu.prenom AS patient_prenom,
+              COALESCE(sr.name, fpl.residence_libre) AS residence,
+              p.address AS patient_adresse, COALESCE(sn.name, fpl.lieu_naissance_libre) AS patient_lieu_naissance,
               h.label AS hopital, h.img_url AS hopital_logo, h.watermark_url AS hopital_filigrane, h.contact AS hopital_contact, h.localite,
               sh_loc.name AS hopital_localite, h.district_sanitaire,
               h.reference AS hopital_reference, h.nom_direction_generale,
@@ -475,6 +479,7 @@ export class InfirmierDossierService {
          FROM consultations c
          JOIN patients p ON p.id = c.patient_id
          JOIN users pu ON pu.id = p.user_id
+         LEFT JOIN fm_patients_localites fpl ON fpl.patient_id = p.id
          LEFT JOIN sub_prefectures sr ON sr.id = p.residence_actuelle_id
          LEFT JOIN sub_prefectures sn ON sn.id = p.lieu_de_naissance_id
          LEFT JOIN admissions a ON a.id = c.admission_id

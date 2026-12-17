@@ -35,12 +35,13 @@ export class InfirmierPatientsService {
               p.type_piece, p.telephone, p.img_url, p.profession, p.num_cmu, p.assurer, p.no_assurance,
               p.status, p.created_at,
               u.name, u.prenom, u.email, ${NOM_COMPLET} AS nom_complet,
-              sp_act.name AS residence_actuelle,
-              sp_nais.name AS lieu_naissance,
+              COALESCE(sp_act.name, fpl.residence_libre) AS residence_actuelle,
+              COALESCE(sp_nais.name, fpl.lieu_naissance_libre) AS lieu_naissance,
               (SELECT COUNT(*) FROM consultations c WHERE c.patient_id = p.id AND c.hospital_id = ?) AS nb_consultations
          FROM patients p
          LEFT JOIN users u ON u.id = p.user_id
          LEFT JOIN fm_patients_pvvih pv ON pv.patient_id = p.id
+         LEFT JOIN fm_patients_localites fpl ON fpl.patient_id = p.id
          LEFT JOIN sub_prefectures sp_act ON sp_act.id = p.residence_actuelle_id
          LEFT JOIN sub_prefectures sp_nais ON sp_nais.id = p.lieu_de_naissance_id
         WHERE p.deleted_at IS NULL
@@ -137,12 +138,13 @@ export class InfirmierPatientsService {
               p.type_piece, p.telephone, p.img_url, p.profession, p.num_cmu, p.assurer, p.no_assurance,
               p.status, p.created_at,
               u.name, u.prenom, u.email, ${NOM_COMPLET} AS nom_complet,
-              sp_act.name AS residence_actuelle,
-              sp_nais.name AS lieu_naissance,
+              COALESCE(sp_act.name, fpl.residence_libre) AS residence_actuelle,
+              COALESCE(sp_nais.name, fpl.lieu_naissance_libre) AS lieu_naissance,
               (SELECT COUNT(*) FROM consultations c WHERE c.patient_id = p.id AND c.hospital_id = ?) AS nb_consultations
          FROM patients p
          LEFT JOIN users u ON u.id = p.user_id
          LEFT JOIN fm_patients_pvvih pv ON pv.patient_id = p.id
+         LEFT JOIN fm_patients_localites fpl ON fpl.patient_id = p.id
          LEFT JOIN sub_prefectures sp_act ON sp_act.id = p.residence_actuelle_id
          LEFT JOIN sub_prefectures sp_nais ON sp_nais.id = p.lieu_de_naissance_id
         WHERE ${conditions.join(' AND ')}
@@ -183,11 +185,12 @@ export class InfirmierPatientsService {
     const [r]: Ligne[] = await this.db.query(
       `SELECT p.*,
               u.name, u.prenom, u.email, ${NOM_COMPLET} AS nom_complet,
-              sp_act.name AS residence_actuelle,
-              sp_nais.name AS lieu_naissance
+              COALESCE(sp_act.name, fpl.residence_libre) AS residence_actuelle,
+              COALESCE(sp_nais.name, fpl.lieu_naissance_libre) AS lieu_naissance
          FROM patients p
          LEFT JOIN users u ON u.id = p.user_id
          LEFT JOIN fm_patients_pvvih pv ON pv.patient_id = p.id
+         LEFT JOIN fm_patients_localites fpl ON fpl.patient_id = p.id
          LEFT JOIN sub_prefectures sp_act ON sp_act.id = p.residence_actuelle_id
          LEFT JOIN sub_prefectures sp_nais ON sp_nais.id = p.lieu_de_naissance_id
         WHERE p.id = ? AND p.deleted_at IS NULL

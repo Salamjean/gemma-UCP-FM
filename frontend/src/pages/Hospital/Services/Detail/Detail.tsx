@@ -8,7 +8,7 @@ import { api } from '../../../../services/api';
 import c from '../../../../styles/espace.module.css';
 import type { ServiceDetail } from '../../../../types';
 import EditeurActes, { ligneInvalide, versActe, type LigneActe } from '../EditeurActes';
-import { baseHopital } from '../../../../services/contexteHopital';
+import { baseHopital, estAdminHopital } from '../../../../services/contexteHopital';
 import styles from './Detail.module.css';
 import { PaginationTableau, usePagination } from '../../../../components/Pagination';
 
@@ -24,8 +24,10 @@ export default function Detail({ edition = false }: { edition?: boolean }) {
   const { id } = useParams();
   const serviceId = Number(id);
   const navigate = useNavigate();
+  const adminDmhp = estAdminHopital();
   const [service, setService] = useState<ServiceDetail | null>(null);
   const [introuvable, setIntrouvable] = useState(false);
+  const [libelle, setLibelle] = useState('');
   const [description, setDescription] = useState('');
   const [lignes, setLignes] = useState<LigneActe[]>([]);
   const [verifier, setVerifier] = useState(false);
@@ -38,6 +40,7 @@ export default function Detail({ edition = false }: { edition?: boolean }) {
       .detail(serviceId)
       .then((s) => {
         setService(s);
+        setLibelle(s.libelle);
         setDescription(s.description ?? '');
         setLignes(
           s.actes.map((a) => ({
@@ -62,6 +65,10 @@ export default function Detail({ edition = false }: { edition?: boolean }) {
   const enregistrer = async (e: React.FormEvent) => {
     e.preventDefault();
     setVerifier(true);
+    if (adminDmhp && !libelle.trim()) {
+      alerte.echec('Le nom du service est obligatoire.');
+      return;
+    }
     if (lignes.some(ligneInvalide)) {
       alerte.echec('Chaque acte doit avoir un intitulé.');
       return;
@@ -69,6 +76,7 @@ export default function Detail({ edition = false }: { edition?: boolean }) {
     setEnvoi(true);
     try {
       const r = await api.hospital.services.modifier(serviceId, {
+        ...(adminDmhp ? { libelle: libelle.trim() } : {}),
         description: description.trim(),
         actesExistants: lignes
           .filter((l) => l.existantId)
@@ -227,6 +235,21 @@ export default function Detail({ edition = false }: { edition?: boolean }) {
         </section>
       ) : (
       <form className={c.bloc} onSubmit={enregistrer} noValidate>
+        {adminDmhp && (
+          <div className={`${styles.champ} ${verifier && !libelle.trim() ? styles.invalide : ''}`}>
+            <label htmlFor="libelle-service">
+              Nom du service <span className={styles.requis}>*</span>
+            </label>
+            <input
+              id="libelle-service"
+              maxLength={191}
+              placeholder="Ex. Médecine générale"
+              value={libelle}
+              onChange={(e) => setLibelle(e.target.value)}
+            />
+            <span className={styles.aide}>Modification réservée à l’administration DMHP (met à jour le nom du service dans le catalogue).</span>
+          </div>
+        )}
         <div className={styles.champ}>
           <label htmlFor="description">Description du service <span className={styles.facultatif}>(facultatif)</span></label>
           <input id="description" maxLength={5000} placeholder="Ex. Ouvert 24h/24, au rez-de-chaussée" value={description} onChange={(e) => setDescription(e.target.value)} />

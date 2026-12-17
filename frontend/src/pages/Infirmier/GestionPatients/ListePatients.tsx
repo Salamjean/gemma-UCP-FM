@@ -2,17 +2,13 @@ import { motion } from 'framer-motion';
 import { useEffect, useMemo, useState } from 'react';
 import {
   FaEye,
-  FaIdCard,
-  FaPhone,
   FaRedo,
   FaSearch,
-  FaStethoscope,
-  FaUser,
   FaUsers,
 } from 'react-icons/fa';
 import { useNavigate } from 'react-router-dom';
 import { alerte, messageErreur } from '../../../services/alertes';
-import { api, uploadUrl } from '../../../services/api';
+import { apiAgent, type EspaceAgent, uploadUrl } from '../../../services/api';
 import c from '../../../styles/espace.module.css';
 import type {
   InfirmierPatientItem,
@@ -54,8 +50,10 @@ function formatDate(dateStr: string | null): string {
  * INFIRMIER > GESTION PATIENTS > LISTE DES PATIENTS
  * Équivalent Laravel : secretariat.patient.list (list.blade.php)
  */
-export default function ListePatients() {
+export default function ListePatients({ espace = 'infirmier' }: { espace?: EspaceAgent } = {}) {
   const navigate = useNavigate();
+  const base = espace === 'medecin' ? '/medecin' : '/infirmier';
+  const source = apiAgent(espace);
 
   const [chargement, setChargement] = useState(true);
   const [patients, setPatients] = useState<InfirmierPatientItem[]>([]);
@@ -66,7 +64,7 @@ export default function ListePatients() {
   const charger = async () => {
     setChargement(true);
     try {
-      const res = await api.infirmier.patients.liste();
+      const res = await source.patients.liste();
       setPatients(res);
     } catch (e) {
       alerte.echec(`Erreur lors du chargement des patients : ${messageErreur(e)}`);
@@ -103,7 +101,7 @@ export default function ListePatients() {
             <FaUsers aria-hidden="true" />
           </div>
           <div>
-            <p className={c.surtitre}>Espace Infirmier · Gestion Patients</p>
+            <p className={c.surtitre}>{espace === 'medecin' ? 'Espace Médecin · Gestion Patients' : 'Espace Infirmier · Gestion Patients'}</p>
             <h1 className={c.titre} style={{ margin: 0 }}>Registre Général des Patients</h1>
             <p style={{ margin: '4px 0 0', fontSize: '0.82rem', color: '#64748b' }}>
               Consultez l'annuaire des patients enregistrés dans l'établissement et accédez à leurs dossiers.
@@ -114,7 +112,7 @@ export default function ListePatients() {
           <button
             type="button"
             className={c.principal}
-            onClick={() => navigate('/infirmier/patients/rechercher')}
+            onClick={() => navigate(espace === 'medecin' ? '/medecin/patients/affecter' : '/infirmier/patients/rechercher')}
           >
             <FaSearch aria-hidden="true" /> Vérifier / Rechercher
           </button>
@@ -296,7 +294,7 @@ export default function ListePatients() {
                           className={c.secondaire}
                           style={{ height: 32, padding: '0 10px', fontSize: '0.78rem' }}
                           title="Consulter le dossier médical"
-                          onClick={() => navigate(`/infirmier/patients/${p.id}/dossier`)}
+                          onClick={() => navigate(`${base}/patients/${p.id}/dossier`)}
                         >
                           <FaEye aria-hidden="true" />
                         </button>

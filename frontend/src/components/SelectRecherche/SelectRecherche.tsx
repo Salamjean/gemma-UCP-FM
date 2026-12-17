@@ -1,6 +1,6 @@
 import { AnimatePresence, motion } from 'framer-motion';
 import { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
-import { FaChevronDown } from 'react-icons/fa';
+import { FaChevronDown, FaPlus } from 'react-icons/fa';
 import styles from './SelectRecherche.module.css';
 
 export interface OptionSelect<T extends string | number> {
@@ -24,8 +24,10 @@ interface Props<T extends string | number> {
   aucunResultat: string;
   /** Permet de vider le champ (champ facultatif) : texte de l'option "aucune" */
   optionVide?: string;
-  /** Valeur affichée si elle ne correspond à aucune option (ancienne saisie libre) */
+  /** Valeur affichée si elle ne correspond à aucune option (saisie libre) */
   valeurLibre?: string;
+  /** Si fourni, permet de saisir et valider une valeur absente de la liste */
+  onSaisieLibre?: (texte: string) => void;
   /** Laisse la place d'une icône à gauche (champ avec icône) */
   avecIcone?: boolean;
   invalide?: boolean;
@@ -47,6 +49,7 @@ export default function SelectRecherche<T extends string | number>({
   aucunResultat,
   optionVide,
   valeurLibre,
+  onSaisieLibre,
   avecIcone,
   invalide,
   lignesVisibles = 2,
@@ -90,6 +93,28 @@ export default function SelectRecherche<T extends string | number>({
 
   const choisir = (v: T | null) => {
     onChange(v);
+    onSaisieLibre?.('');
+    setOuvert(false);
+    setRecherche('');
+  };
+
+  const texteTape = recherche.trim();
+  const correspondanceExacte = useMemo(
+    () => (texteTape ? options.find((o) => sansAccent(o.name) === sansAccent(texteTape)) : undefined),
+    [options, texteTape],
+  );
+  const peutSaisirLibre = Boolean(onSaisieLibre && texteTape && !correspondanceExacte);
+
+  const choisirLibre = (texte: string) => {
+    const propre = texte.trim();
+    if (!propre || !onSaisieLibre) return;
+    const existante = options.find((o) => sansAccent(o.name) === sansAccent(propre));
+    if (existante) {
+      choisir(existante.id);
+      return;
+    }
+    onChange(null);
+    onSaisieLibre(propre);
     setOuvert(false);
     setRecherche('');
   };
@@ -120,6 +145,17 @@ export default function SelectRecherche<T extends string | number>({
               placeholder={placeholderRecherche}
               value={recherche}
               onChange={(e) => setRecherche(e.target.value)}
+              onKeyDown={(e) => {
+                if (e.key !== 'Enter') return;
+                e.preventDefault();
+                if (correspondanceExacte) {
+                  choisir(correspondanceExacte.id);
+                } else if (peutSaisirLibre) {
+                  choisirLibre(texteTape);
+                } else if (resultats.length === 1) {
+                  choisir(resultats[0].id);
+                }
+              }}
               aria-label={placeholderRecherche}
             />
             <ul role="listbox" ref={listeRef} className={styles.liste}>
@@ -138,8 +174,14 @@ export default function SelectRecherche<T extends string | number>({
                   </button>
                 </li>
               ))}
-              {resultats.length === 0 && <li className={styles.aucun}>{aucunResultat}</li>}
+              {resultats.length === 0 && !peutSaisirLibre && <li className={styles.aucun}>{aucunResultat}</li>}
             </ul>
+            {peutSaisirLibre && (
+              <button type="button" className={styles.optionLibre} onClick={() => choisirLibre(texteTape)}>
+                <FaPlus aria-hidden="true" />
+                <span>Utiliser « {texteTape} »</span>
+              </button>
+            )}
           </motion.div>
         )}
       </AnimatePresence>

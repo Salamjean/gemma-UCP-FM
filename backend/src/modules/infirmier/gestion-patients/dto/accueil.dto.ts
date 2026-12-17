@@ -73,16 +73,28 @@ export class InscriptionPatientDto {
   @Matches(/^\d{4}-\d{2}-\d{2}$/, { message: 'Date de naissance invalide.' })
   dateNaissance: string;
 
-  /** Lieu de naissance (facultatif) et résidence actuelle : sous-préfectures (sub_prefectures.id) */
+  /** Lieu de naissance (facultatif) et résidence actuelle : sous-préfectures (sub_prefectures.id) ou saisie libre si absent de la liste */
   @IsOptional()
   @Type(() => Number)
   @IsInt()
   lieuNaissance?: number;
 
   @IsOptional()
+  @Transform(texte)
+  @IsString()
+  @MaxLength(191)
+  lieuNaissanceLibre?: string;
+
+  @IsOptional()
   @Type(() => Number)
   @IsInt()
   residence?: number;
+
+  @IsOptional()
+  @Transform(texte)
+  @IsString()
+  @MaxLength(191)
+  residenceLibre?: string;
 
   @Transform(trim)
   @IsString()
@@ -208,13 +220,22 @@ export class MiseAJourPatientDto {
   @IsIn(['masculin', 'feminin'], { message: 'Choisissez le sexe du patient.' })
   genre: 'masculin' | 'feminin';
 
+  @IsOptional()
+  @Transform(texte)
+  @Matches(/^\d{4}-\d{2}-\d{2}$/, { message: 'Date de naissance invalide.' })
+  dateNaissance?: string;
+
   @IsOptional() @Transform(texte) @Matches(/^[0-9]{10}$/, { message: 'Le téléphone doit contenir exactement 10 chiffres.' }) telephone?: string;
+  @IsOptional() @IsBoolean() telephonePartage?: boolean;
   @IsOptional() @Transform(texte) @Matches(/^[0-9]{10}$/, { message: 'Le 2e contact doit contenir exactement 10 chiffres.' }) contact2?: string;
   @IsOptional() @IsIn(['celibataire', 'marie', 'divorce', 'veuf', 'concubinage'], { message: 'Situation matrimoniale invalide.' }) situationMatrimoniale?: string;
   @IsOptional() @Transform(texte) @IsString() @MaxLength(191) numCmu?: string;
   @IsOptional() @Transform(texte) @IsString() @MaxLength(191) profession?: string;
   @IsOptional() @Transform(texte) @IsString() @MaxLength(191) adresse?: string;
+  @IsOptional() @Type(() => Number) @IsInt() lieuNaissance?: number;
+  @IsOptional() @Transform(texte) @IsString() @MaxLength(191) lieuNaissanceLibre?: string;
   @IsOptional() @Type(() => Number) @IsInt() residence?: number;
+  @IsOptional() @Transform(texte) @IsString() @MaxLength(191) residenceLibre?: string;
   @IsOptional() @Transform(texte) @IsString() @MaxLength(191) urgenceNom?: string;
   @IsOptional() @Transform(texte) @Matches(/^[0-9]{10}$/, { message: 'Le téléphone de la personne à prévenir doit contenir 10 chiffres.' }) urgenceTelephone?: string;
   @IsOptional() @Transform(texte) @IsString() @MaxLength(191) urgenceLien?: string;

@@ -8,6 +8,7 @@ import {
   DossierMedicalMedecin,
   InscriptionUrgenceMedecin,
   InscrirePatientMedecin,
+  ListePatientsMedecin,
   ParcoursMedecin,
   DocumentParcoursMedecin,
   PermissionsMedecin,
@@ -60,6 +61,7 @@ export const doctorSpace: RoleSpace = {
       children: [
         { label: 'Inscrire un patient', path: 'patients/inscrire', element: <ChoixInscriptionMedecin /> },
         { label: 'Vérifier / Rechercher', path: 'patients/affecter', element: <AffecterPatientMedecin /> },
+        { label: 'Liste des patients', path: 'patients/liste', element: <ListePatientsMedecin /> },
       ],
       // Ouvertes depuis la page « Inscrire un patient » (choix : complète ou d'urgence)
       hiddenPages: [

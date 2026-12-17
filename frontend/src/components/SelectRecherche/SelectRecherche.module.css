@@ -155,3 +155,32 @@
   font-size: 0.82rem;
   color: var(--dash-muted);
 }
+
+.optionLibre {
+  width: 100%;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  margin-top: 6px;
+  padding: 9px 10px;
+  border: 1px dashed #93c5fd;
+  border-radius: 8px;
+  background: #eaf3fe;
+  color: #1f6fc6;
+  font: inherit;
+  font-size: 0.83rem;
+  font-weight: 600;
+  text-align: left;
+  cursor: pointer;
+  transition: background 0.15s, border-color 0.15s;
+}
+
+.optionLibre:hover {
+  background: #dbeafe;
+  border-color: var(--dash-blue);
+}
+
+.optionLibre svg {
+  flex-shrink: 0;
+  font-size: 0.72rem;
+}

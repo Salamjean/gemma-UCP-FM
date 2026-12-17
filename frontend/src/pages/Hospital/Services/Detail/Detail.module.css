@@ -50,10 +50,28 @@
   gap: 7px;
 }
 
+.champ + .champ {
+  margin-top: 14px;
+}
+
 .champ label {
   font-size: 0.82rem;
   font-weight: 500;
   color: var(--dash-text);
+}
+
+.requis {
+  color: #e72e4f;
+}
+
+.aide {
+  font-size: 0.74rem;
+  color: var(--dash-muted);
+}
+
+.invalide input {
+  border-color: #e72e4f;
+  background: #fff7f8;
 }
 
 .facultatif {

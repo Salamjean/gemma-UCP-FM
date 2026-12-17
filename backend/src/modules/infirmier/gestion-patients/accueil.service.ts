@@ -78,16 +78,60 @@ export class InfirmierAccueilService {
    * ailleurs que dans son hôpital d'origine. patients.hospital_id n'est jamais modifié ici :
    * il reste compté dans son hôpital d'origine (la modification est tracée au nom de l'hôpital de l'agent).
    */
+  /**
+   * Résout une localité : soit un id existant dans `sub_prefectures`, soit un texte libre
+   * (si ce texte correspond déjà à une sous-préfecture existante, on réutilise son id).
+   */
+  private async resoudreLocalite(id?: number, libre?: string): Promise<{ id: number | null; libre: string | null }> {
+    if (id != null) {
+      const [existe] = await this.db.query('SELECT id FROM sub_prefectures WHERE id = ? LIMIT 1', [id]);
+      if (!existe) throw new BadRequestException('Localité inconnue.');
+      return { id: Number(existe.id), libre: null };
+    }
+    const propre = libre?.trim();
+    if (!propre) return { id: null, libre: null };
+    const [match] = await this.db.query('SELECT id FROM sub_prefectures WHERE LOWER(TRIM(name)) = LOWER(?) LIMIT 1', [propre]);
+    if (match) return { id: Number(match.id), libre: null };
+    return { id: null, libre: propre };
+  }
+
+  /** Enregistre (ou nettoie) les localités saisies librement dans `fm_patients_localites` */
+  private async enregistrerLocalitesLibres(
+    exec: Pick<EntityManager, 'query'>,
+    patientId: number,
+    lieuLibre: string | null,
+    residenceLibre: string | null,
+    now: string,
+  ) {
+    if (lieuLibre || residenceLibre) {
+      await exec.query(
+        `INSERT INTO fm_patients_localites (patient_id, lieu_naissance_libre, residence_libre, created_at, updated_at)
+         VALUES (?, ?, ?, ?, ?)
+         ON DUPLICATE KEY UPDATE
+           lieu_naissance_libre = VALUES(lieu_naissance_libre),
+           residence_libre = VALUES(residence_libre),
+           updated_at = VALUES(updated_at)`,
+        [patientId, lieuLibre, residenceLibre, now, now],
+      );
+    } else {
+      await exec.query('DELETE FROM fm_patients_localites WHERE patient_id = ?', [patientId]);
+    }
+  }
+
   private async patientModifiable(userId: number, patientId: number) {
     const { hospitalId } = await this.getInfirmier(userId);
     const [p] = await this.db.query(
       `SELECT p.*, u.name, u.prenom, mu.name AS mere_nom, mu.prenom AS mere_prenom, m.code_patient AS mere_code,
               pv.id_pvvih,
-              -- Lieu de naissance : celui de l'inscription ; nouveau-né sans lieu (ancien dossier) → localité de l'hôpital de naissance
+              fpl.lieu_naissance_libre, fpl.residence_libre,
+              -- Lieu de naissance : sous-préfecture, saisie libre, ou localité de l'hôpital de naissance pour un nouveau-né
               COALESCE((SELECT sp.name FROM sub_prefectures sp WHERE sp.id = p.lieu_de_naissance_id),
-                       IF(p.mere_id IS NULL, NULL, (SELECT sp2.name FROM hospitals hn JOIN sub_prefectures sp2 ON sp2.id = hn.localite WHERE hn.id = p.hospital_id))) AS lieu_naissance_nom
+                       fpl.lieu_naissance_libre,
+                       IF(p.mere_id IS NULL, NULL, (SELECT sp2.name FROM hospitals hn JOIN sub_prefectures sp2 ON sp2.id = hn.localite WHERE hn.id = p.hospital_id))) AS lieu_naissance_nom,
+              COALESCE((SELECT sp.name FROM sub_prefectures sp WHERE sp.id = p.residence_actuelle_id), fpl.residence_libre) AS residence_nom
          FROM patients p JOIN users u ON u.id = p.user_id
          LEFT JOIN fm_patients_pvvih pv ON pv.patient_id = p.id
+         LEFT JOIN fm_patients_localites fpl ON fpl.patient_id = p.id
          LEFT JOIN patients m ON m.id = p.mere_id LEFT JOIN users mu ON mu.id = m.user_id
         WHERE p.id = ? AND p.deleted_at IS NULL LIMIT 1`,
       [patientId],
@@ -116,7 +160,10 @@ export class InfirmierAccueilService {
       profession: t(p.profession),
       adresse: t(p.address),
       residence: p.residence_actuelle_id ? Number(p.residence_actuelle_id) : null,
+      residenceLibre: t(p.residence_libre),
+      residenceNom: t(p.residence_nom),
       lieuNaissance: p.lieu_de_naissance_id ? Number(p.lieu_de_naissance_id) : null,
+      lieuNaissanceLibre: t(p.lieu_naissance_libre),
       lieuNaissanceNom: t(p.lieu_naissance_nom),
       urgenceNom: t(p.nom_personne_cas_urgence),
       urgenceTelephone: t(p.telephone_personne_cas_urgence),
@@ -135,13 +182,16 @@ export class InfirmierAccueilService {
     const { role } = await this.getInfirmier(userId);
     const { p, hospitalId } = await this.patientModifiable(userId, patientId);
 
-    // ---- Vérifications (MyISAM : aucune écriture avant) ; la date de naissance n'est jamais modifiée ----
+    // ---- Vérifications (MyISAM : aucune écriture avant) ----
+    if (dto.dateNaissance && dto.dateNaissance > new Date().toISOString().slice(0, 10)) {
+      throw new BadRequestException('La date de naissance ne peut pas être dans le futur.');
+    }
     // Téléphone : un nouveau-né partage celui de sa mère → la famille (mère, frères et sœurs, enfants) n'est pas un doublon
-    for (const [tel, libelle] of [
-      [dto.telephone, 'Ce numéro de téléphone'],
-      [dto.contact2, 'Le 2e contact'],
+    for (const [tel, libelle, autorisePartage] of [
+      [dto.telephone, 'Ce numéro de téléphone', Boolean(dto.telephonePartage)],
+      [dto.contact2, 'Le 2e contact', false],
     ] as const) {
-      if (!tel || tel === p.telephone || tel === p.contact2) continue;
+      if (!tel || autorisePartage || tel === p.telephone || tel === p.contact2) continue;
       const [pris] = await this.db.query(
         `SELECT id FROM patients
           WHERE (telephone = ? OR contact2 = ?) AND id <> ? AND id <> ? AND COALESCE(mere_id, 0) <> ? AND (? = 0 OR COALESCE(mere_id, 0) <> ?)
@@ -150,12 +200,11 @@ export class InfirmierAccueilService {
       );
       if (pris) throw new ConflictException(`${libelle} est déjà utilisé par un autre patient.`);
     }
-    // Le lieu de naissance (pour un nouveau-né : localité de l'hôpital de naissance) et la date de naissance ne changent jamais
-    const ids = [...new Set([dto.residence].filter((v): v is number => v != null))];
-    if (ids.length) {
-      const [lieux] = await this.db.query('SELECT COUNT(*) AS n FROM sub_prefectures WHERE id IN (?)', [ids]);
-      if (Number(lieux.n) < ids.length) throw new BadRequestException('Localité inconnue.');
-    }
+    // Résolution des localités (liste officielle ou saisie libre)
+    const [lieuResolu, residenceResolue] = await Promise.all([
+      this.resoudreLocalite(dto.lieuNaissance, dto.lieuNaissanceLibre),
+      this.resoudreLocalite(dto.residence, dto.residenceLibre),
+    ]);
 
     // ---- Écritures ----
     const now = laravelNow();
@@ -165,21 +214,24 @@ export class InfirmierAccueilService {
     );
     const nomFinal = estAnonyme || dto.anonymeVih ? String(p.id_pvvih || p.code_patient) : (dto.nom ?? '').trim();
     const prenomFinal = estAnonyme || dto.anonymeVih ? '' : (dto.prenom ?? '').trim();
+    const dateNaissanceFormatee = dto.dateNaissance ? dto.dateNaissance.split('-').reverse().join('/') : null;
     await this.db.query('UPDATE users SET name = ?, prenom = ?, updated_at = ? WHERE id = ?', [nomFinal, prenomFinal, now, p.user_id]);
     await this.db.query(
-      `UPDATE patients SET gender = ?, telephone = ?, contact2 = ?, situation_matrimoniale = COALESCE(?, situation_matrimoniale),
-              num_cmu = ?, profession = ?, address = ?, residence_actuelle_id = ?,
+      `UPDATE patients SET gender = ?, birth_date = COALESCE(?, birth_date), telephone = ?, contact2 = ?, situation_matrimoniale = COALESCE(?, situation_matrimoniale),
+              num_cmu = ?, profession = ?, address = ?, lieu_de_naissance_id = ?, residence_actuelle_id = ?,
               nom_personne_cas_urgence = ?, telephone_personne_cas_urgence = ?, lien_personne_cas_urgence = ?, updated_at = ?
         WHERE id = ?`,
       [
         dto.genre,
+        dateNaissanceFormatee,
         dto.telephone ?? null,
         dto.contact2 ?? null,
         dto.situationMatrimoniale ?? null,
         dto.numCmu ?? null,
         dto.profession ?? null,
         dto.adresse ?? null,
-        dto.residence ?? null,
+        lieuResolu.id,
+        residenceResolue.id,
         dto.urgenceNom ?? null,
         dto.urgenceTelephone ?? null,
         dto.urgenceLien ?? null,
@@ -187,6 +239,7 @@ export class InfirmierAccueilService {
         p.id,
       ],
     );
+    await this.enregistrerLocalitesLibres(this.db, Number(p.id), lieuResolu.libre, residenceResolue.libre, now);
     const nouveau = `${nomFinal} ${prenomFinal}`.trim();
     await this.audit.log(
       ctx,
@@ -296,11 +349,10 @@ export class InfirmierAccueilService {
       const [pvvihPris] = await this.db.query('SELECT patient_id FROM fm_patients_pvvih WHERE id_pvvih = ? LIMIT 1', [dto.idPvvih]);
       if (pvvihPris) throw new ConflictException('Cet ID PVVIH est déjà attribué à un autre patient.');
     }
-    const ids = [...new Set([dto.residence, dto.lieuNaissance].filter((v): v is number => v != null))];
-    if (ids.length) {
-      const [lieux] = await this.db.query('SELECT COUNT(*) AS n FROM sub_prefectures WHERE id IN (?)', [ids]);
-      if (Number(lieux.n) < ids.length) throw new BadRequestException('Localité inconnue.');
-    }
+    const [lieuResolu, residenceResolue] = await Promise.all([
+      this.resoudreLocalite(dto.lieuNaissance, dto.lieuNaissanceLibre),
+      this.resoudreLocalite(dto.residence, dto.residenceLibre),
+    ]);
 
     // Affectation contrôlée avant la moindre écriture (MyISAM : pas d'annulation possible)
     const agentAff = { role, doctorId: (await agentDuCompte(this.db, userId)).doctorId };
@@ -337,10 +389,10 @@ export class InfirmierAccueilService {
           dto.genre,
           dto.numCmu ?? null,
           dto.profession ?? null,
-          dto.lieuNaissance ?? null,
+          lieuResolu.id,
           dateNaissance,
-          dto.residence ?? null,
-          dto.residence ?? null,
+          residenceResolue.id,
+          residenceResolue.id,
           dto.contact2 ?? null,
           dto.typePiece,
           dto.numeroIdentite ?? null,
@@ -363,6 +415,9 @@ export class InfirmierAccueilService {
           'INSERT INTO fm_patients_pvvih (patient_id, id_pvvih, created_at, updated_at) VALUES (?, ?, ?, ?)',
           [patientId, dto.idPvvih, now, now],
         );
+      }
+      if (lieuResolu.libre || residenceResolue.libre) {
+        await this.enregistrerLocalitesLibres(t, patientId, lieuResolu.libre, residenceResolue.libre, now);
       }
       await t.query(
         "INSERT INTO passage_patients (libelle, hospital_id, date, patient_id, created_at, updated_at) VALUES ('Création du compte', ?, CURDATE(), ?, ?, ?)",

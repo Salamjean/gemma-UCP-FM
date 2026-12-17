@@ -1,8 +1,9 @@
-import { BadRequestException, ConflictException, Injectable, NotFoundException } from '@nestjs/common';
+import { BadRequestException, ConflictException, ForbiddenException, Injectable, NotFoundException } from '@nestjs/common';
 import { InjectDataSource } from '@nestjs/typeorm';
 import { DataSource, EntityManager } from 'typeorm';
 import { hopitalDuCompte } from '../../../common/hopital-courant';
 import { laravelNow } from '../../../common/laravel';
+import { ADMIN_ROLE } from '../../users/role-profiles';
 import { ActeDto, CreateServiceDto, UpdateServiceDto } from './dto/service.dto';
 
 /**
@@ -158,12 +159,36 @@ export class ServicesService {
     };
   }
 
-  /** Modification : prix / descriptions des actes existants + nouveaux actes (comme ServiceController@update) */
-  async modifier(userId: number, id: number, dto: UpdateServiceDto) {
+  /** Modification : nom du service (admin DMHP), prix / descriptions des actes existants + nouveaux actes (comme ServiceController@update) */
+  async modifier(userId: number, id: number, dto: UpdateServiceDto, role?: string) {
     const sh = await this.serviceDeLHopital(userId, id);
     const now = laravelNow();
+    let libelleFinal = sh.libelle;
+    const nouveauLibelle = dto.libelle !== undefined ? dto.libelle.trim() : undefined;
+
+    if (nouveauLibelle !== undefined) {
+      if (role !== ADMIN_ROLE) {
+        throw new ForbiddenException("Seule l'administration DMHP peut modifier le nom d'un service.");
+      }
+      if (!nouveauLibelle) {
+        throw new BadRequestException('Le nom du service ne peut pas être vide.');
+      }
+      if (nouveauLibelle !== sh.libelle) {
+        const [doublon] = await this.db.query(
+          'SELECT id FROM services WHERE LOWER(TRIM(libelle)) = LOWER(?) AND id <> ? LIMIT 1',
+          [nouveauLibelle, sh.serviceId],
+        );
+        if (doublon) {
+          throw new ConflictException('Un service portant ce nom existe déjà dans le catalogue.');
+        }
+        libelleFinal = nouveauLibelle;
+      }
+    }
 
     await this.db.transaction(async (m) => {
+      if (libelleFinal !== sh.libelle) {
+        await m.query('UPDATE services SET libelle = ?, updated_at = ? WHERE id = ?', [libelleFinal, now, sh.serviceId]);
+      }
       if (dto.description !== undefined) {
         await m.query('UPDATE service_hospitals SET description = ?, updated_at = ? WHERE id = ?', [dto.description || null, now, id]);
       }
@@ -179,7 +204,7 @@ export class ServicesService {
       }
     });
 
-    return { message: `Le service « ${sh.libelle} » a été mis à jour avec succès.` };
+    return { libelle: libelleFinal, message: `Le service « ${libelleFinal} » a été mis à jour avec succès.` };
   }
 
   /** Activer / désactiver (comme ServiceController@status) */

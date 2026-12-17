@@ -93,8 +93,15 @@ export class CreateServiceDto {
   actes: ActeDto[] = [];
 }
 
-/** Page "Détail / Modifier" d'un service : actes existants modifiés + nouveaux actes */
+/** Page "Détail / Modifier" d'un service : nom (admin DMHP), description, actes existants modifiés + nouveaux actes */
 export class UpdateServiceDto {
+  @IsOptional()
+  @Transform(trim)
+  @IsString()
+  @IsNotEmpty({ message: 'Le nom du service ne peut pas être vide.' })
+  @MaxLength(191)
+  libelle?: string;
+
   @IsOptional()
   @Transform(trim)
   @IsString()

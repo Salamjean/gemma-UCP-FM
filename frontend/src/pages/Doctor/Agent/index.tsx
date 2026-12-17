@@ -5,6 +5,7 @@ import ChoixInscription from '../../Infirmier/Accueil/ChoixInscription';
 import PermissionsAgent from '../../Infirmier/Permissions/Permissions';
 import PlanningAgent from '../../Infirmier/Planning/Planning';
 import DossierMedical from '../../Infirmier/GestionPatients/DossierMedical/DossierMedical';
+import ListePatients from '../../Infirmier/GestionPatients/ListePatients';
 import Parcours, { DocumentParcours } from '../../Infirmier/GestionPatients/Parcours/Parcours';
 
 /**
@@ -17,6 +18,7 @@ export const InscrirePatientMedecin = () => <InscrirePatient espace="medecin" />
 export const InscriptionUrgenceMedecin = () => <InscriptionUrgence espace="medecin" />;
 export const ChoixInscriptionMedecin = () => <ChoixInscription espace="medecin" />;
 export const AffecterPatientMedecin = () => <AffecterPatient espace="medecin" />;
+export const ListePatientsMedecin = () => <ListePatients espace="medecin" />;
 export const PermissionsMedecin = () => <PermissionsAgent espace="medecin" />;
 export const PlanningMedecin = () => <PlanningAgent espace="medecin" />;
 export const DossierMedicalMedecin = () => <DossierMedical espace="medecin" />;

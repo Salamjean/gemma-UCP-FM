@@ -133,6 +133,7 @@ export default function InscrirePatient({ espace = 'infirmier' }: { espace?: Esp
   const [genre, setGenre] = useState<'masculin' | 'feminin' | ''>('');
   const [dateNaissance, setDateNaissance] = useState('');
   const [lieuNaissance, setLieuNaissance] = useState<number | null>(null);
+  const [lieuNaissanceLibre, setLieuNaissanceLibre] = useState('');
   const pays = "Côte d'Ivoire"; // champ grisé (non modifiable)
   const [situation, setSituation] = useState(''); // aucune sélection par défaut (facultatif)
   const [profession, setProfession] = useState('');
@@ -162,6 +163,7 @@ export default function InscrirePatient({ espace = 'infirmier' }: { espace?: Esp
   const [contact2, setContact2] = useState('');
   const [email, setEmail] = useState('');
   const [residence, setResidence] = useState<number | null>(null);
+  const [residenceLibre, setResidenceLibre] = useState('');
   const [adresse, setAdresse] = useState('');
   const [typePiece, setTypePiece] = useState('CNI');
   const [numeroIdentite, setNumeroIdentite] = useState('');
@@ -230,7 +232,9 @@ export default function InscrirePatient({ espace = 'infirmier' }: { espace?: Esp
         genre: genre as 'masculin' | 'feminin',
         dateNaissance,
         lieuNaissance: lieuNaissance ?? undefined,
+        lieuNaissanceLibre: !lieuNaissance && lieuNaissanceLibre.trim() ? lieuNaissanceLibre.trim() : undefined,
         residence: residence ?? undefined,
+        residenceLibre: !residence && residenceLibre.trim() ? residenceLibre.trim() : undefined,
         pays: pays.trim(),
         situationMatrimoniale: situation || undefined,
         telephone,
@@ -403,8 +407,10 @@ export default function InscrirePatient({ espace = 'infirmier' }: { espace?: Esp
                       options={localites}
                       value={lieuNaissance}
                       onChange={setLieuNaissance}
-                      placeholder="-- Choisir --"
-                      placeholderRecherche="Rechercher une localité…"
+                      valeurLibre={lieuNaissanceLibre || undefined}
+                      onSaisieLibre={setLieuNaissanceLibre}
+                      placeholder="-- Choisir ou saisir --"
+                      placeholderRecherche="Rechercher ou saisir une ville…"
                       aucunResultat="Aucune localité"
                       optionVide="Non renseigné"
                     />
@@ -476,8 +482,10 @@ export default function InscrirePatient({ espace = 'infirmier' }: { espace?: Esp
                       options={localites}
                       value={residence}
                       onChange={setResidence}
-                      placeholder="-- Choisir --"
-                      placeholderRecherche="Rechercher une localité…"
+                      valeurLibre={residenceLibre || undefined}
+                      onSaisieLibre={setResidenceLibre}
+                      placeholder="-- Choisir ou saisir --"
+                      placeholderRecherche="Rechercher ou saisir une ville…"
                       aucunResultat="Aucune localité"
                       optionVide="Non renseignée"
                     />
