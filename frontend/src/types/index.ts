@@ -1058,8 +1058,18 @@ export interface InfirmierTeleconsultationItem {
   id: number;
   type: 'teleconsultation' | 'urgence' | 'teleexpertise';
   motif: string | null;
-  /** Télé-expertise : interne / externe, urgente, heure limite de la réponse, résultat reçu (ISO UTC) */
-  expertise: { externe: boolean; urgente: boolean; echeance: string | null; resultatLe: string | null } | null;
+  /** Télé-expertise : interne / externe, urgente, heure limite de la réponse, résultat reçu (ISO UTC), reçue en prise en charge */
+  expertise: {
+    externe: boolean;
+    urgente: boolean;
+    echeance: string | null;
+    resultatLe: string | null;
+    recue?: boolean;
+    avecConsultation?: boolean;
+    consultationDestId?: number | null;
+  } | null;
+  /** Téléconsultation prise en charge par l'infirmier·ère connecté·e */
+  prisParMoi?: boolean;
   code: string | null;
   dateConsultation: string | null;
   desiredDate: string | null;

@@ -37,17 +37,19 @@ export class InfirmierTeleconsultationsService {
       `SELECT COUNT(*) AS n
          FROM consultations c
          LEFT JOIN doctors d ON d.id = c.doctor_id
-        WHERE (c.hospital_id = ? OR c.infirmier_id = ? OR d.hospital_id = ?)
+         LEFT JOIN fm_teleconsultations_diffusees td ON td.consultation_id = c.id
+        WHERE (c.hospital_id = ? OR c.infirmier_id = ? OR d.hospital_id = ? OR td.pris_par_infirmier = ?)
           AND (c.orientation_infirmier = 'teleconsultation' OR c.desired_date IS NOT NULL OR c.call_channel IS NOT NULL)
           AND c.status = 0
           AND COALESCE(c.call_status, '') NOT IN ('completed', 'cancelled')
           AND c.deleted_at IS NULL`,
-      [hospitalId, infirmierId, hospitalId],
+      [hospitalId, infirmierId, hospitalId, infirmierId],
     );
     const [e] = await this.db.query(
       `SELECT COUNT(*) AS n ${InfirmierTeleconsultationsService.FROM_EXPERTISE}
-        WHERE o.infirmier_id = ? AND o.doctor_id IS NULL AND fr.resultat_le IS NULL AND COALESCE(dest.status, 0) = 0`,
-      [infirmierId],
+        WHERE ((o.infirmier_id = ? AND o.doctor_id IS NULL) OR fr.infirmier_destination_id = ?)
+          AND fr.resultat_le IS NULL AND COALESCE(dest.status, 0) = 0`,
+      [infirmierId, infirmierId],
     );
     return { enAttente: Number(r?.n ?? 0) + Number(e?.n ?? 0) };
   }
@@ -83,85 +85,100 @@ export class InfirmierTeleconsultationsService {
        LEFT JOIN services s ON s.id = sh.service_id
        LEFT JOIN services rs ON rs.id = fr.service_id
        LEFT JOIN hospitals dh ON dh.id = d.hospital_id
+       LEFT JOIN infirmiers di ON di.id = fr.infirmier_destination_id
+       LEFT JOIN users diu ON diu.id = di.user_id
+       LEFT JOIN hospitals dih ON dih.id = di.hospital_id
        LEFT JOIN hospitals th ON th.id = fr.hospital_destination_id
        LEFT JOIN infirmiers i ON i.id = o.infirmier_id
        LEFT JOIN users iu ON iu.id = i.user_id
        LEFT JOIN doctors od ON od.id = o.doctor_id
        LEFT JOIN users odu ON odu.id = od.user_id
-      WHERE o.infirmier_id = ? AND o.doctor_id IS NULL`;
+       LEFT JOIN hospitals oh ON oh.id = o.hospital_id
+      WHERE ((o.infirmier_id = ? AND o.doctor_id IS NULL) OR fr.infirmier_destination_id = ?)`;
     const [counts] = await this.db.query(
       `SELECT COUNT(*) AS count_all,
               SUM(${jour} = CURDATE() AND NOT ${fin}) AS count_today,
               SUM(${jour} > CURDATE() AND NOT ${fin}) AS count_upcoming,
               SUM(${fin}) AS count_completed
          ${base}`,
-      [infirmierId],
+      [infirmierId, infirmierId],
     );
     const rows: Ligne[] = await this.db.query(
-      `SELECT fr.consultation_origine_id, fr.type, fr.urgence, fr.created_at, fr.motif,
+      `SELECT fr.consultation_origine_id, fr.consultation_destination_id, fr.infirmier_destination_id, fr.programmation_directe,
+              fr.type, fr.urgence, fr.created_at, fr.motif,
               DATE_FORMAT(${jour}, '%Y-%m-%d') AS jour_prevu, TIME_FORMAT(fr.heure_prevue, '%H:%i') AS heure_prevue,
               DATE_FORMAT(fr.echeance, '%Y-%m-%dT%H:%i:%sZ') AS echeance, DATE_FORMAT(fr.resultat_le, '%Y-%m-%dT%H:%i:%sZ') AS resultat_le,
               ${fin} AS finie,
               o.code_consultation, o.tension_arterielle, o.temperature, o.taille, o.poids, o.imc, o.pouls,
               p.id AS patient_id, p.code_patient, TRIM(CONCAT(pu.name, ' ', COALESCE(pu.prenom, ''))) AS patient_nom,
               p.img_url AS patient_img, p.gender AS patient_genre, p.telephone AS patient_telephone,
-              d.id AS doctor_id, TRIM(CONCAT(du.name, ' ', COALESCE(du.prenom, ''))) AS doctor_nom,
+              d.id AS doctor_id,
+              COALESCE(NULLIF(TRIM(CONCAT(du.name, ' ', COALESCE(du.prenom, ''))), ''), NULLIF(TRIM(CONCAT(diu.name, ' ', COALESCE(diu.prenom, ''))), '')) AS doctor_nom,
               COALESCE(s.libelle, rs.libelle) AS doctor_specialite, rs.libelle AS service_externe,
-              COALESCE(dh.label, dh.nom_direction_generale, dh.reference) AS doctor_hospital_nom, th.label AS hopital_cible,
+              COALESCE(dh.label, dh.nom_direction_generale, dh.reference, dih.label, dih.nom_direction_generale, dih.reference) AS doctor_hospital_nom, th.label AS hopital_cible,
+              oh.label AS hopital_origine,
               COALESCE(NULLIF(TRIM(CONCAT(iu.name, ' ', COALESCE(iu.prenom, ''))), ''), TRIM(CONCAT('Dr ', odu.name, ' ', COALESCE(odu.prenom, '')))) AS demandeur
          ${base} ${clauses[filter] ?? ''}
         ORDER BY finie ASC, fr.urgence DESC, fr.echeance ASC, fr.id DESC`,
-      [infirmierId],
+      [infirmierId, infirmierId],
     );
-    const items = rows.map((r) => ({
-      id: Number(r.consultation_origine_id),
-      type: 'teleexpertise' as const,
-      motif: (r.motif as string) ?? null,
-      code: (r.code_consultation as string) ?? null,
-      dateConsultation: null,
-      desiredDate: (r.jour_prevu as string) ?? null,
-      desiredTime: Number(r.urgence) === 1 ? null : ((r.heure_prevue as string) ?? null),
-      createdAt: r.created_at,
-      status: Number(r.finie) === 1 ? 1 : 0,
-      statusInf: 1,
-      terminee: Number(r.finie) === 1,
-      callStatus: 'pending',
-      isCallActive: false,
-      callChannel: null,
-      expertise: {
-        externe: r.type === 'externe',
-        urgente: Number(r.urgence) === 1,
-        echeance: (r.echeance as string) ?? null,
-        resultatLe: (r.resultat_le as string) ?? null,
-      },
-      patient: {
-        id: r.patient_id != null ? Number(r.patient_id) : null,
-        code: (r.code_patient as string) ?? '—',
-        nom: (r.patient_nom as string) || 'Patient',
-        imgUrl: (r.patient_img as string) ?? null,
-        genre: (r.patient_genre as string) ?? null,
-        telephone: (r.patient_telephone as string) ?? null,
-      },
-      doctor: {
-        id: r.doctor_id != null ? Number(r.doctor_id) : null,
-        // Envoyée au service, pas encore prise en charge : le service sollicité (et l'hôpital visé)
-        nom: (r.doctor_nom as string) || (r.service_externe ? `Service ${r.service_externe as string}` : 'Non assigné'),
-        specialite: (r.doctor_specialite as string) || '—',
-        hopital:
-          (r.doctor_hospital_nom as string) ||
-          `${r.hopital_cible ? `${r.hopital_cible as string} · ` : r.type === 'externe' ? 'Hôpitaux de la DMHP · ' : ''}en attente de prise en charge`,
-      },
-      infirmierNom: (r.demandeur as string) || 'Demandeur',
-      constantes: {
-        tensionArterielle: (r.tension_arterielle as string) ?? '',
-        temperature: (r.temperature as string) ?? '',
-        poids: (r.poids as string) ?? '',
-        taille: (r.taille as string) ?? '',
-        imc: (r.imc as string) ?? '',
-        pouls: (r.pouls as string) ?? '',
-      },
-      notes: '',
-    }));
+    const items = rows.map((r) => {
+      const recue = Number(r.infirmier_destination_id) === infirmierId;
+      return {
+        id: Number(r.consultation_origine_id),
+        type: 'teleexpertise' as const,
+        motif: (r.motif as string) ?? null,
+        code: (r.code_consultation as string) ?? null,
+        dateConsultation: null,
+        desiredDate: (r.jour_prevu as string) ?? null,
+        desiredTime: Number(r.urgence) === 1 ? null : ((r.heure_prevue as string) ?? null),
+        createdAt: r.created_at,
+        status: Number(r.finie) === 1 ? 1 : 0,
+        statusInf: 1,
+        terminee: Number(r.finie) === 1,
+        callStatus: 'pending',
+        isCallActive: false,
+        callChannel: null,
+        expertise: {
+          externe: r.type === 'externe',
+          urgente: Number(r.urgence) === 1,
+          echeance: (r.echeance as string) ?? null,
+          resultatLe: (r.resultat_le as string) ?? null,
+          recue,
+          avecConsultation: Number(r.urgence) === 1 || Number(r.programmation_directe) !== 1,
+          consultationDestId: r.consultation_destination_id ? Number(r.consultation_destination_id) : null,
+        },
+        patient: {
+          id: r.patient_id != null ? Number(r.patient_id) : null,
+          code: (r.code_patient as string) ?? '—',
+          nom: (r.patient_nom as string) || 'Patient',
+          imgUrl: (r.patient_img as string) ?? null,
+          genre: (r.patient_genre as string) ?? null,
+          telephone: (r.patient_telephone as string) ?? null,
+        },
+        doctor: {
+          id: r.doctor_id != null ? Number(r.doctor_id) : null,
+          nom: recue
+            ? (r.demandeur as string) || 'Requérant'
+            : (r.doctor_nom as string) || (r.service_externe ? `Service ${r.service_externe as string}` : 'Non assigné'),
+          specialite: (r.doctor_specialite as string) || '—',
+          hopital: recue
+            ? (r.hopital_origine as string) || 'Établissement demandeur'
+            : (r.doctor_hospital_nom as string) ||
+              `${r.hopital_cible ? `${r.hopital_cible as string} · ` : r.type === 'externe' ? 'Hôpitaux de la DMHP · ' : ''}en attente de prise en charge`,
+        },
+        infirmierNom: (r.demandeur as string) || 'Demandeur',
+        constantes: {
+          tensionArterielle: (r.tension_arterielle as string) ?? '',
+          temperature: (r.temperature as string) ?? '',
+          poids: (r.poids as string) ?? '',
+          taille: (r.taille as string) ?? '',
+          imc: (r.imc as string) ?? '',
+          pouls: (r.pouls as string) ?? '',
+        },
+        notes: '',
+      };
+    });
     return { counts, items };
   }
 
@@ -169,10 +186,10 @@ export class InfirmierTeleconsultationsService {
     const { infirmierId, hospitalId } = await this.getInfirmier(userId);
 
     const baseWhere = `
-      (c.hospital_id = ? OR c.infirmier_id = ? OR d.hospital_id = ?)
+      (c.hospital_id = ? OR c.infirmier_id = ? OR d.hospital_id = ? OR td.pris_par_infirmier = ?)
       AND (c.orientation_infirmier = 'teleconsultation' OR c.desired_date IS NOT NULL OR c.call_channel IS NOT NULL)
     `;
-    const params: any[] = [hospitalId, infirmierId, hospitalId];
+    const params: any[] = [hospitalId, infirmierId, hospitalId, infirmierId];
 
     // Compteurs globaux
     const [counts] = await this.db.query(
@@ -183,6 +200,7 @@ export class InfirmierTeleconsultationsService {
          SUM(CASE WHEN c.status = 1 THEN 1 ELSE 0 END) AS count_completed
        FROM consultations c
        LEFT JOIN doctors d ON d.id = c.doctor_id
+       LEFT JOIN fm_teleconsultations_diffusees td ON td.consultation_id = c.id
       WHERE ${baseWhere}`,
       params,
     );
@@ -213,15 +231,25 @@ export class InfirmierTeleconsultationsService {
               s.libelle AS doctor_specialite,
               COALESCE(dh.label, dh.nom_direction_generale, dh.reference, 'Hôpital partenaire') AS doctor_hospital_nom,
               COALESCE(NULLIF(TRIM(CONCAT(iu.name, ' ', COALESCE(iu.prenom, ''))), ''), TRIM(CONCAT(tiu.name, ' ', COALESCE(tiu.prenom, '')))) AS infirmier_nom,
-              td.consultation_id AS diffusee, td.type AS portee, ts.libelle AS service_diffusion, th.label AS hopital_diffusion
+              td.consultation_id AS diffusee, td.type AS portee, td.pris_par_infirmier, ts.libelle AS service_diffusion, th.label AS hopital_diffusion,
+              toh.label AS hopital_origine,
+              COALESCE(NULLIF(TRIM(CONCAT('Dr ', tdu.name, ' ', COALESCE(tdu.prenom, ''))), 'Dr'), NULLIF(TRIM(CONCAT(tiu.name, ' ', COALESCE(tiu.prenom, ''))), '')) AS td_demandeur,
+              NULLIF(TRIM(CONCAT(tpiu.name, ' ', COALESCE(tpiu.prenom, ''))), '') AS td_pris_inf_nom,
+              COALESCE(tpih.label, tpih.nom_direction_generale, tpih.reference) AS td_pris_inf_hopital
          FROM consultations c
          LEFT JOIN admissions a ON a.id = c.admission_id
          -- Téléconsultation envoyée à un service (aucun médecin choisi)
          LEFT JOIN fm_teleconsultations_diffusees td ON td.consultation_id = c.id
          LEFT JOIN services ts ON ts.id = td.service_id
          LEFT JOIN hospitals th ON th.id = td.hospital_destination_id
+         LEFT JOIN hospitals toh ON toh.id = td.hospital_origine_id
+         LEFT JOIN doctors tdod ON tdod.id = td.doctor_origine_id
+         LEFT JOIN users tdu ON tdu.id = tdod.user_id
          LEFT JOIN infirmiers ti ON ti.id = td.infirmier_origine_id
          LEFT JOIN users tiu ON tiu.id = ti.user_id
+         LEFT JOIN infirmiers tpi ON tpi.id = td.pris_par_infirmier
+         LEFT JOIN users tpiu ON tpiu.id = tpi.user_id
+         LEFT JOIN hospitals tpih ON tpih.id = tpi.hospital_id
          LEFT JOIN patients p ON p.id = c.patient_id
          LEFT JOIN users pu ON pu.id = p.user_id
          LEFT JOIN doctors d ON d.id = c.doctor_id
@@ -244,6 +272,7 @@ export class InfirmierTeleconsultationsService {
       id: Number(r.id),
       // Appel d'urgence (vers les médecins de garde) ou téléconsultation programmée
       type: r.orientation_infirmier === 'urgence' || Number(r.is_urgence) === 1 ? ('urgence' as const) : ('teleconsultation' as const),
+      prisParMoi: Number(r.pris_par_infirmier) === infirmierId,
       expertise: null,
       motif: (r.motif as string) ?? null,
       code: (r.code_consultation as string) ?? null,
@@ -267,14 +296,20 @@ export class InfirmierTeleconsultationsService {
       },
       doctor: {
         id: r.doctor_id != null ? Number(r.doctor_id) : null,
-        // Envoyée au service, pas encore prise : le service sollicité et l'hôpital visé
-        nom: (r.doctor_nom as string) || (r.service_diffusion ? `Service ${r.service_diffusion as string}` : 'Non assigné'),
+        // Prise en charge par moi : affiche le demandeur ; sinon le médecin ou l'infirmier qui a pris en charge, ou le service sollicité
+        nom:
+          Number(r.pris_par_infirmier) === infirmierId
+            ? (r.td_demandeur as string) || 'Requérant'
+            : (r.doctor_nom as string) || (r.td_pris_inf_nom as string) || (r.service_diffusion ? `Service ${r.service_diffusion as string}` : 'Non assigné'),
         specialite: (r.doctor_specialite as string) || (r.service_diffusion as string) || 'Médecine générale',
         hopital:
-          (r.doctor_id ? (r.doctor_hospital_nom as string) : null) ||
-          (r.diffusee
-            ? `${r.hopital_diffusion ? `${r.hopital_diffusion as string} · ` : r.portee === 'externe' ? 'Hôpitaux de la DMHP · ' : ''}en attente de prise en charge`
-            : 'Hôpital partenaire'),
+          Number(r.pris_par_infirmier) === infirmierId
+            ? (r.hopital_origine as string) || 'Établissement demandeur'
+            : (r.doctor_id ? (r.doctor_hospital_nom as string) : null) ||
+              (r.td_pris_inf_hopital as string) ||
+              (r.diffusee
+                ? `${r.hopital_diffusion ? `${r.hopital_diffusion as string} · ` : r.portee === 'externe' ? 'Hôpitaux de la DMHP · ' : ''}en attente de prise en charge`
+                : 'Hôpital partenaire'),
       },
       infirmierNom: (r.infirmier_nom as string) || 'Infirmier référent',
       constantes: {

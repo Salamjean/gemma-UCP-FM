@@ -22,7 +22,7 @@ import {
 import { Link, useNavigate, useParams } from 'react-router-dom';
 import ConfirmDialog from '../../../components/ConfirmDialog';
 import { alerte, messageErreur } from '../../../services/alertes';
-import { api } from '../../../services/api';
+import { apiReferes } from '../../../services/api';
 import c from '../../../styles/espace.module.css';
 import type { RefereDetail as Detail } from '../../../types';
 import { age } from '../../Infirmier/GestionPatients/DossierMedical/outils';
@@ -45,27 +45,31 @@ const CONSTANTES: { k: keyof Detail['constantes']; l: string; u: string }[] = [
  * MÉDECIN > RÉFÉRÉS > FICHE D'UNE RÉFÉRENCE (lecture seule)
  * Patient, médecin et établissement d'origine, motif de la référence, constantes, diagnostic, prescriptions, documents joints.
  */
-export default function RefereDetail() {
+export default function RefereDetail({ espace = 'medecin' }: { espace?: 'medecin' | 'infirmier' } = {}) {
   const { id } = useParams();
   const navigate = useNavigate();
+  const referesApi = apiReferes(espace);
+  const estInfirmier = espace === 'infirmier';
+  const base = estInfirmier ? '/infirmier' : '/medecin';
+  const urlConsultation = (cid: number) => (estInfirmier ? `/infirmier/consultations/medicale/${cid}` : `/medecin/consultations/${cid}`);
   const [d, setD] = useState<Detail | null>(null);
   const [erreur, setErreur] = useState(false);
   const [confirmation, setConfirmation] = useState(false);
   const [prise, setPrise] = useState(false);
 
-  /** Référence externe : le médecin s'attribue le patient, puis ouvre directement sa consultation */
+  /** Référence externe : l'agent s'attribue le patient, puis ouvre directement sa consultation */
   const prendreEnCharge = async () => {
     if (!d) return;
     setPrise(true);
     try {
-      const r = await api.doctor.referes.prendreEnCharge(d.origineId);
+      const r = await referesApi.prendreEnCharge(d.origineId);
       alerte.succes(r.message);
       // Programmée : directement le résultat à joindre ; urgente : la consultation
-      navigate(d.avecConsultation ? `/medecin/consultations/${r.consultationId}` : `/medecin/referes/${d.origineId}/resultat`);
+      navigate(d.avecConsultation ? urlConsultation(r.consultationId) : `${base}/referes/${d.origineId}/resultat`);
     } catch (e) {
       alerte.echec(messageErreur(e));
       setConfirmation(false);
-      api.doctor.referes
+      referesApi
         .detail(d.origineId)
         .then(setD)
         .catch(() => undefined);
@@ -75,14 +79,14 @@ export default function RefereDetail() {
   };
 
   useEffect(() => {
-    api.doctor.referes
+    referesApi
       .detail(Number(id))
       .then(setD)
       .catch((e) => {
         setErreur(true);
         alerte.echec(`Impossible d'ouvrir la référence : ${messageErreur(e)}`);
       });
-  }, [id]);
+  }, [id, espace]);
 
   const entete = (
     <header className={c.entete}>
@@ -92,7 +96,7 @@ export default function RefereDetail() {
       </div>
       <div className={c.boutons}>
         {d && (d.estExpert || d.consultationDestinataire) && (
-          <Link to={`/medecin/referes/${d.origineId}/resume`} className={c.principal}>
+          <Link to={`${base}/referes/${d.origineId}/resume`} className={c.principal}>
             <FaFilePdf aria-hidden="true" /> Résumé (PDF)
           </Link>
         )}
@@ -260,7 +264,7 @@ export default function RefereDetail() {
                         {x.code ? ` · ${x.code}` : ''} · {jour(x.date)}
                       </small>
                     </span>
-                    <Link to={`/medecin/consultations/${d.origineId}/document/${x.type}`} className={c.secondaire}>
+                    <Link to={`${urlConsultation(d.origineId)}/document/${x.type}`} className={c.secondaire}>
                       <FaEye aria-hidden="true" /> Voir / imprimer
                     </Link>
                   </li>
@@ -283,7 +287,7 @@ export default function RefereDetail() {
                         {x.nom} · {taille(x.taille)}
                       </small>
                     </span>
-                    <button type="button" className={c.secondaire} onClick={() => api.doctor.referes.telecharger(d.origineId, x.id, x.nom).catch((e) => alerte.echec(messageErreur(e)))}>
+                    <button type="button" className={c.secondaire} onClick={() => referesApi.telecharger(d.origineId, x.id, x.nom).catch((e) => alerte.echec(messageErreur(e)))}>
                       <FaDownload aria-hidden="true" /> Télécharger
                     </button>
                   </li>
@@ -323,7 +327,7 @@ export default function RefereDetail() {
             <FaCheckCircle aria-hidden="true" />
             {d.resultat ? 'Vous avez envoyé votre réponse.' : 'Après avoir étudié la demande et les documents, joignez votre réponse.'}
           </span>
-          <Link to={`/medecin/referes/${d.origineId}/resultat`} className={d.resultat ? c.secondaire : c.principal}>
+          <Link to={`${base}/referes/${d.origineId}/resultat`} className={d.resultat ? c.secondaire : c.principal}>
             {d.resultat ? <FaEye aria-hidden="true" /> : <FaPlay aria-hidden="true" />} {d.resultat ? 'Voir la réponse' : 'Joindre la réponse'}
           </Link>
         </section>
@@ -336,7 +340,7 @@ export default function RefereDetail() {
             <FaCheckCircle aria-hidden="true" />
             {d.consultationDestinataire.terminee ? 'Vous avez déjà consulté ce patient.' : 'Après avoir pris connaissance de la référence, consultez le patient.'}
           </span>
-          <Link to={`/medecin/consultations/${d.consultationDestinataire.id}`} className={d.consultationDestinataire.terminee ? c.secondaire : c.principal}>
+          <Link to={urlConsultation(d.consultationDestinataire.id)} className={d.consultationDestinataire.terminee ? c.secondaire : c.principal}>
             {d.consultationDestinataire.terminee ? <FaEye aria-hidden="true" /> : <FaPlay aria-hidden="true" />} {d.consultationDestinataire.terminee ? 'Voir la consultation' : 'Continuer la consultation'}
           </Link>
         </section>
@@ -344,7 +348,7 @@ export default function RefereDetail() {
       <ConfirmDialog
         ouvert={confirmation}
         titre="Prendre en charge ce patient ?"
-        message={`${d.patient.nom} vous sera attribué : une consultation du jour sera créée à votre nom, avec les constantes de la référence. Les autres médecins ne pourront plus le prendre en charge.`}
+        message={`${d.patient.nom} vous sera attribué : une consultation du jour sera créée à votre nom, avec les constantes de la référence. Les autres agents ne pourront plus le prendre en charge.`}
         confirmer="Prendre en charge"
         enCours={prise}
         onConfirmer={prendreEnCharge}
@@ -353,3 +357,5 @@ export default function RefereDetail() {
     </div>
   );
 }
+
+export const RefereDetailInfirmier = () => <RefereDetail espace="infirmier" />;

@@ -1,31 +1,34 @@
 import { motion } from 'framer-motion';
 import { useEffect, useMemo, useState } from 'react';
 import {
-  FaClipboardCheck,
-  FaCalendarAlt,
-  FaCalendarCheck,
-  FaCalendarDay,
   FaCalendarPlus,
-  FaCheckCircle,
-  FaClock,
+  FaClipboardCheck,
+  FaEye,
+  FaFilePdf,
+  FaFolderOpen,
+  FaHandHoldingMedical,
   FaHeadset,
   FaHospital,
-  FaPhoneAlt,
+  FaPlay,
   FaRedo,
-  FaSearch,
+  FaShareSquare,
   FaStethoscope,
-  FaUser,
   FaUserMd,
   FaVideo,
 } from 'react-icons/fa';
-import { useNavigate } from 'react-router-dom';
+import { Link, useNavigate } from 'react-router-dom';
 import { alerte, messageErreur } from '../../../services/alertes';
-import { api, uploadUrl } from '../../../services/api';
+import { api, apiReferes, apiTeleconsultationsService, uploadUrl } from '../../../services/api';
 import c from '../../../styles/espace.module.css';
-import type { InfirmierTeleconsultationItem } from '../../../types';
+import type { ExpertiseDisponible, InfirmierTeleconsultationItem, TeleconsultationDisponible } from '../../../types';
 import { lancerAppelVideo } from '../../../components/AppelVideo';
 import Chrono, { delaiExpertise } from '../../Doctor/Telemedecine/Chrono';
 import FiltreType, { correspondType, FiltreStatut, type StatutTelemedecine, type TypeTelemedecine } from '../../Doctor/Telemedecine/FiltreType';
+import { AvatarPatient } from '../../Doctor/Consultations/ListeConsultations';
+import tab from '../../Doctor/Consultations/Consultations.module.css';
+import { libelleDate } from '../../Doctor/Telemedecine/CarteTelemedecine';
+import { BadgeDelai } from '../../Doctor/Telemedecine/Telemedecine';
+import tm from '../../Doctor/Telemedecine/Telemedecine.module.css';
 import s from './Teleconsultations.module.css';
 import { PaginationTableau, usePagination } from '../../../components/Pagination';
 
@@ -59,33 +62,70 @@ export default function Teleconsultations() {
   const filter = 'all' as const;
   const [statut, setStatut] = useState<StatutTelemedecine>('en-attente');
   const [items, setItems] = useState<InfirmierTeleconsultationItem[]>([]);
-  const [counts, setCounts] = useState({
-    all: 0,
-    today: 0,
-    upcoming: 0,
-    completed: 0,
-  });
+  // Télé-expertises et téléconsultations diffusées à mon service, pas encore prises en charge
+  const [expDisponibles, setExpDisponibles] = useState<ExpertiseDisponible[]>([]);
+  const [teleDisponibles, setTeleDisponibles] = useState<TeleconsultationDisponible[]>([]);
+  const [prise, setPrise] = useState<number | null>(null);
   const [recherche, setRecherche] = useState('');
   // Toutes / téléconsultations / télé-expertises
   const [typeFiltre, setTypeFiltre] = useState<TypeTelemedecine>('toutes');
   const [lancementId, setLancementId] = useState<number | null>(null);
 
-  const charger = async (f = filter) => {
-    setChargement(true);
+  const charger = async (f = filter, silencieux = false) => {
+    if (!silencieux) setChargement(true);
     try {
-      const res = await api.infirmier.teleconsultations.list(f);
+      const [res, expDispo, teleDispo] = await Promise.all([
+        api.infirmier.teleconsultations.list(f),
+        apiReferes('infirmier').disponibles().catch(() => [] as ExpertiseDisponible[]),
+        apiTeleconsultationsService('infirmier').disponibles().catch(() => [] as TeleconsultationDisponible[]),
+      ]);
       setItems(res.teleconsultations);
-      setCounts(res.counts);
+      setExpDisponibles(expDispo);
+      setTeleDisponibles(teleDispo);
     } catch (e) {
-      alerte.echec(`Erreur de chargement de la télémédecine : ${messageErreur(e)}`);
+      if (!silencieux) alerte.echec(`Erreur de chargement de la télémédecine : ${messageErreur(e)}`);
     } finally {
-      setChargement(false);
+      if (!silencieux) setChargement(false);
     }
   };
 
   useEffect(() => {
     charger(filter);
+    const t = setInterval(() => charger(filter, true), 30000);
+    return () => clearInterval(t);
   }, []);
+
+  const nbAPrendre = expDisponibles.length + teleDisponibles.length;
+
+  const prendreTeleconsultation = async (x: TeleconsultationDisponible) => {
+    if (!window.confirm(`Prendre en charge la téléconsultation de ${x.patient.nom} ? Elle vous sera attribuée.`)) return;
+    setPrise(-x.consultationId);
+    try {
+      const r = await apiTeleconsultationsService('infirmier').prendre(x.consultationId);
+      alerte.succes(r.message);
+      await charger(filter, true);
+    } catch (e) {
+      alerte.echec(messageErreur(e));
+      await charger(filter, true);
+    } finally {
+      setPrise(null);
+    }
+  };
+
+  const prendreEnChargeExpertise = async (x: ExpertiseDisponible) => {
+    if (!window.confirm(`Prendre en charge la télé-expertise de ${x.patient.nom} ? Elle vous sera attribuée.`)) return;
+    setPrise(x.origineId);
+    try {
+      const r = await apiReferes('infirmier').prendreEnCharge(x.origineId);
+      alerte.succes(r.message);
+      navigate(`/infirmier/consultations/medicale/${r.consultationId}`);
+    } catch (e) {
+      alerte.echec(messageErreur(e));
+      await charger(filter, true);
+    } finally {
+      setPrise(null);
+    }
+  };
 
   const handleLancerAppel = async (item: InfirmierTeleconsultationItem) => {
     // Fenêtre d'appel vidéo LiveKit (centre d'appels de la mise en page)
@@ -144,6 +184,115 @@ export default function Teleconsultations() {
         </div>
       </header>
 
+      {/* Demandes diffusées à mon service à prendre en charge (comme chez le médecin) */}
+      {nbAPrendre > 0 && (
+        <section className={c.bloc}>
+          <h2 className={tm.titreSection}>
+            <FaShareSquare aria-hidden="true" /> Télémédecines de mon service à prendre en charge <span>{nbAPrendre}</span>
+          </h2>
+          <div className={c.tableWrap}>
+            <table className={`${c.table} ${c.centre}`}>
+              <thead>
+                <tr>
+                  <th scope="col">Patient</th>
+                  <th scope="col">Demande</th>
+                  <th scope="col">Motif</th>
+                  <th scope="col">Demandée par</th>
+                  <th scope="col">Documents</th>
+                  <th scope="col">Actions</th>
+                </tr>
+              </thead>
+              <tbody>
+                {teleDisponibles.map((x) => (
+                  <tr key={`tele-${x.consultationId}`}>
+                    <td>
+                      <span className={tab.patient}>
+                        <AvatarPatient patient={x.patient} />
+                        <span>
+                          <strong>{x.patient.nom}</strong>
+                          <small>{x.patient.code}</small>
+                        </span>
+                      </span>
+                    </td>
+                    <td>
+                      <span className={`${c.badge} ${tm.badgeType}`}>Téléconsultation {x.externe ? 'externe' : 'interne'}</span>
+                      <span className={tab.empile}>
+                        <strong>
+                          {libelleDate(x.datePrevue)}
+                          {x.heurePrevue ? ` · ${x.heurePrevue}` : ''}
+                        </strong>
+                        <Chrono compact recueLe={x.recueLe} date={x.datePrevue} heure={x.heurePrevue} />
+                      </span>
+                    </td>
+                    <td className={tab.motif}>{x.motif ?? '—'}</td>
+                    <td>
+                      <span className={tab.empile}>
+                        <strong>{x.referePar ?? '—'}</strong>
+                        {x.hopital && <small>{x.hopital}</small>}
+                      </span>
+                    </td>
+                    <td>—</td>
+                    <td>
+                      <span className={tm.actionsLigne}>
+                        <button
+                          type="button"
+                          className={`${c.principal} ${tab.action}`}
+                          onClick={() => prendreTeleconsultation(x)}
+                          disabled={prise === -x.consultationId}
+                        >
+                          <FaHandHoldingMedical aria-hidden="true" /> {prise === -x.consultationId ? 'Attribution…' : 'Prendre en charge'}
+                        </button>
+                      </span>
+                    </td>
+                  </tr>
+                ))}
+                {expDisponibles.map((x) => (
+                  <tr key={`exp-${x.origineId}`}>
+                    <td>
+                      <span className={tab.patient}>
+                        <AvatarPatient patient={x.patient} />
+                        <span>
+                          <strong>{x.patient.nom}</strong>
+                          <small>{x.patient.code}</small>
+                        </span>
+                      </span>
+                    </td>
+                    <td>
+                      <span className={`${c.badge} ${tm.badgeExpertise}`}>Télé-expertise {x.externe ? 'externe' : 'interne'}</span>
+                      <BadgeDelai urgente={x.urgente} />
+                      <Chrono recueLe={x.recueLe} date={x.datePrevue} heure={x.heurePrevue} echeance={x.echeance} delai={delaiExpertise(x)} />
+                    </td>
+                    <td className={tab.motif}>{x.motif ?? '—'}</td>
+                    <td>
+                      <span className={tab.empile}>
+                        <strong>{x.referePar ?? '—'}</strong>
+                        {x.hopital && <small>{x.hopital}</small>}
+                      </span>
+                    </td>
+                    <td>{x.documents}</td>
+                    <td>
+                      <span className={tm.actionsLigne}>
+                        <Link to={`/infirmier/referes/${x.origineId}`} className={`${c.secondaire} ${tab.action}`}>
+                          <FaFolderOpen aria-hidden="true" /> Voir
+                        </Link>
+                        <button
+                          type="button"
+                          className={`${c.principal} ${tab.action}`}
+                          onClick={() => prendreEnChargeExpertise(x)}
+                          disabled={prise === x.origineId}
+                        >
+                          <FaHandHoldingMedical aria-hidden="true" /> {prise === x.origineId ? 'Attribution…' : 'Prendre en charge'}
+                        </button>
+                      </span>
+                    </td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          </div>
+        </section>
+      )}
+
       {/* Tableau Principal */}
       <motion.section
         className={c.bloc}
@@ -190,7 +339,7 @@ export default function Teleconsultations() {
                 <th scope="col">Type</th>
                 <th scope="col">Rendez-vous</th>
                 <th scope="col">Motif</th>
-                <th scope="col">Médecin sollicité</th>
+                <th scope="col">Interlocuteur</th>
                 <th scope="col">Statut</th>
                 <th scope="col">Actions</th>
               </tr>
@@ -290,7 +439,17 @@ export default function Teleconsultations() {
 
                       {/* Statut */}
                       <td>
-                        {item.expertise?.resultatLe ? (
+                        {item.expertise?.recue ? (
+                          item.expertise.resultatLe ? (
+                            <span className={`${c.badge} ${c.badgeVert}`}>Réponse envoyée</span>
+                          ) : isCompleted ? (
+                            <span className={`${c.badge} ${c.badgeVert}`}>Terminée</span>
+                          ) : enRetard ? (
+                            <span className={`${c.badge} ${s.badgeUrgente}`}>En retard</span>
+                          ) : (
+                            <span className={`${c.badge} ${c.badgeBleu}`}>À traiter</span>
+                          )
+                        ) : item.expertise?.resultatLe ? (
                           <span className={`${c.badge} ${c.badgeVert}`}>Réponse reçue</span>
                         ) : isCompleted ? (
                           <span className={`${c.badge} ${c.badgeVert}`}>Terminée</span>
@@ -307,9 +466,33 @@ export default function Teleconsultations() {
 
                       {/* Actions */}
                       <td>
-                        <div style={{ display: 'inline-flex', alignItems: 'center', gap: 8 }}>
-                          {item.expertise ? (
-                            // Télé-expertise : pas d'appel, suivi du délai et du résultat de l'expert
+                        <div style={{ display: 'inline-flex', alignItems: 'center', gap: 8, flexWrap: 'wrap', justifyContent: 'center' }}>
+                          {item.expertise?.recue ? (
+                            // Télé-expertise prise en charge par l'infirmier : mêmes actions que le médecin (Résumé PDF + consultation / réponse)
+                            <>
+                              <Link
+                                to={`/infirmier/referes/${item.id}/resume`}
+                                className={`${c.secondaire} ${tab.action}`}
+                                title="Résumé de la demande (PDF / Impression)"
+                              >
+                                <FaFilePdf aria-hidden="true" /> Résumé
+                              </Link>
+                              <Link
+                                to={item.expertise.resultatLe || !item.expertise.avecConsultation ? `/infirmier/referes/${item.id}/resultat` : `/infirmier/referes/${item.id}`}
+                                className={`${isCompleted ? c.secondaire : c.principal} ${tab.action}`}
+                              >
+                                <FaFolderOpen aria-hidden="true" />{' '}
+                                {item.expertise.resultatLe
+                                  ? 'Voir la réponse'
+                                  : isCompleted
+                                    ? 'Voir'
+                                    : item.expertise.avecConsultation
+                                      ? 'Consulter les informations'
+                                      : 'Joindre la réponse'}
+                              </Link>
+                            </>
+                          ) : item.expertise ? (
+                            // Télé-expertise demandée par cet infirmier : suivi du délai et du résultat de l'expert
                             <button
                               type="button"
                               className={item.expertise.resultatLe ? c.principal : c.secondaire}
@@ -331,15 +514,32 @@ export default function Teleconsultations() {
                                   {lancementId === item.id ? 'Connexion…' : isCallLive ? 'Rejoindre' : 'Appeler'}
                                 </button>
                               )}
-                              <button
-                                type="button"
-                                className={c.secondaire}
-                                style={{ height: 34, padding: '0 10px', fontSize: '0.78rem' }}
-                                title="Voir la fiche"
-                                onClick={() => navigate(`/infirmier/consultations/formulaire/${item.id}`)}
-                              >
-                                <FaStethoscope aria-hidden="true" />
-                              </button>
+                              {item.prisParMoi ? (
+                                <Link
+                                  to={`/infirmier/consultations/medicale/${item.id}`}
+                                  className={`${isCompleted ? c.secondaire : c.principal} ${tab.action}`}
+                                >
+                                  {isCompleted ? (
+                                    <>
+                                      <FaEye aria-hidden="true" /> Voir
+                                    </>
+                                  ) : (
+                                    <>
+                                      <FaPlay aria-hidden="true" /> Consulter
+                                    </>
+                                  )}
+                                </Link>
+                              ) : (
+                                <button
+                                  type="button"
+                                  className={c.secondaire}
+                                  style={{ height: 34, padding: '0 10px', fontSize: '0.78rem' }}
+                                  title="Voir la fiche"
+                                  onClick={() => navigate(`/infirmier/consultations/formulaire/${item.id}`)}
+                                >
+                                  <FaStethoscope aria-hidden="true" />
+                                </button>
+                              )}
                             </>
                           )}
                         </div>

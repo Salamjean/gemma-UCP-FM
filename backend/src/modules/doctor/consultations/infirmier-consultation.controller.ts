@@ -128,6 +128,18 @@ export class InfirmierConsultationMedicaleController {
     return this.service.annulerConsultationOuverte(req.user.sub, id, 'infirmier');
   }
 
+  /** Téléconsultations envoyées au service de l'infirmier·ère (sans destinataire), à prendre en charge */
+  @Get('teleconsultations-disponibles')
+  teleconsultationsDisponibles(@Req() req: Req_) {
+    return this.service.teleconsultationsDisponibles(req.user.sub, 'infirmier');
+  }
+
+  /** Prise en charge d'une téléconsultation envoyée au service : le premier qui la prend l'obtient */
+  @Post(':id/prendre-teleconsultation')
+  prendreTeleconsultation(@Req() req: Req_, @Param('id', ParseIntPipe) id: number) {
+    return this.service.prendreTeleconsultation(req.user.sub, id, 'infirmier');
+  }
+
   /** Patients référés au service de l'infirmier·ère (sans destinataire), à prendre en charge */
   @Get('references-patient/disponibles')
   referencesDisponibles(@Req() req: Req_) {

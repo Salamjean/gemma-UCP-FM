@@ -11,8 +11,9 @@ import {
 } from 'react-icons/fa';
 import { MdDashboard } from 'react-icons/md';
 import type { RoleSpace } from '../../layouts/DashboardLayout/types';
-import { apiReferencement, apiResultatsExpertise, api } from '../../services/api';
+import { apiReferencement, apiReferes, apiResultatsExpertise, apiTeleconsultationsService, api } from '../../services/api';
 import { ReferencementInfirmier } from '../Doctor/Referencement';
+import { JoindreResultatInfirmier, RefereDetailInfirmier, ResumeExpertiseInfirmier } from '../Doctor/Referes';
 import { DocumentExpertiseInfirmier, ResultatExpertiseInfirmier, ResultatsExpertiseInfirmier } from '../Doctor/ResultatsExpertise';
 import { ProgrammerTelemedecineInfirmier } from '../Doctor/Telemedecine/Programmer';
 import type { AuthUser } from '../../types';
@@ -34,8 +35,15 @@ import { Teleconsultations } from './Teleconsultations';
  */
 const serviceSoins = (u: AuthUser) => u.profile.serviceId === 4;
 const teleconsultationActive = (u: AuthUser) => u.profile.teleconsultationActive !== false;
-/** Badge de la sidebar : télémédecines en attente (fonction stable, définie une seule fois) */
-const compterTelemedecines = () => api.infirmier.teleconsultations.enAttente().then((r) => r.enAttente);
+/** Badge de la sidebar : télémédecines en attente + téléconsultations et télé-expertises diffusées au service */
+const compterTelemedecines = async () => {
+  const [directes, teleDispo, expDispo] = await Promise.all([
+    api.infirmier.teleconsultations.enAttente().then((r) => r.enAttente).catch(() => 0),
+    apiTeleconsultationsService('infirmier').disponibles().then((l) => l.length).catch(() => 0),
+    apiReferes('infirmier').disponibles().then((l) => l.length).catch(() => 0),
+  ]);
+  return directes + teleDispo + expDispo;
+};
 /** Badge de la sidebar Référencement : références adressées au service + prises en charge en attente */
 const compterReferencements = async () => {
   const ref = apiReferencement('infirmier');
@@ -96,8 +104,13 @@ export const infirmierSpace: RoleSpace = {
       path: 'teleconsultations',
       element: <Teleconsultations />,
       badge: compterTelemedecines,
-      // Bouton « Programmer » : recherche du patient puis téléconsultation ou télé-expertise
-      hiddenPages: [{ label: 'Programmer', path: 'teleconsultations/programmer', element: <ProgrammerTelemedecineInfirmier /> }],
+      // Bouton « Programmer » + pages de réception / réponse / résumé de télé-expertise (comme le médecin)
+      hiddenPages: [
+        { label: 'Programmer', path: 'teleconsultations/programmer', element: <ProgrammerTelemedecineInfirmier /> },
+        { label: 'Détail télé-expertise', path: 'referes/:id', element: <RefereDetailInfirmier /> },
+        { label: 'Joindre la réponse', path: 'referes/:id/resultat', element: <JoindreResultatInfirmier /> },
+        { label: 'Résumé de télé-expertise', path: 'referes/:id/resume', element: <ResumeExpertiseInfirmier /> },
+      ],
     },
     // Référencement : demandes dont l'issue est « Référence » (reçues pour le service ou émises par l'infirmier·ère)
     {

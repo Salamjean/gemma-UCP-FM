@@ -3,7 +3,7 @@ import { useState } from 'react';
 import { FaCheckCircle, FaClipboardCheck, FaDownload, FaFileAlt, FaFileImage, FaFilePdf, FaPaperPlane, FaTimes } from 'react-icons/fa';
 import ConfirmDialog from '../../../components/ConfirmDialog';
 import { alerte, messageErreur } from '../../../services/alertes';
-import { api } from '../../../services/api';
+import { apiReferes } from '../../../services/api';
 import c from '../../../styles/espace.module.css';
 import type { DocumentReference, RefereDetail } from '../../../types';
 import { PiecesAJoindre, type PieceEnAttente } from '../Consultations/Formulaire/PiecesJointes';
@@ -89,7 +89,7 @@ export function ContenuResultat({
 }
 
 /** Résultat déjà envoyé : l'expert ajoute des documents (envoyés dès qu'ils sont choisis) */
-function AjoutDocumentsResultat({ origineId, onAjoute }: { origineId: number; onAjoute: () => void }) {
+function AjoutDocumentsResultat({ origineId, onAjoute, espace = 'medecin' }: { origineId: number; onAjoute: () => void; espace?: 'medecin' | 'infirmier' }) {
   const [pieces, setPieces] = useState<PieceEnAttente[]>([]);
   const [envoi, setEnvoi] = useState(false);
   const envoyer = async (liste: PieceEnAttente[]) => {
@@ -102,7 +102,7 @@ function AjoutDocumentsResultat({ origineId, onAjoute }: { origineId: number; on
         fd.append('fichiers', p.fichier);
         fd.append('libelles', p.libelle);
       }
-      const r = await api.doctor.referes.ajouterDocumentsResultat(origineId, fd);
+      const r = await apiReferes(espace).ajouterDocumentsResultat(origineId, fd);
       alerte.succes(r.message);
       setPieces([]);
       onAjoute();
@@ -127,14 +127,26 @@ function AjoutDocumentsResultat({ origineId, onAjoute }: { origineId: number; on
  *   - le médecin sollicité joint son résultat (avis obligatoire, conduite à tenir, documents) : envoyé une seule fois,
  *     il clôt la télé-expertise et arrive chez le demandeur dans « Résultats d'expertise ».
  */
-export default function ResultatExpert({ d, onEnvoye, ouvrir }: { d: RefereDetail; onEnvoye: () => void; /** Arrivée après la consultation : formulaire ouvert */ ouvrir?: boolean }) {
+export default function ResultatExpert({
+  d,
+  onEnvoye,
+  ouvrir,
+  espace = 'medecin',
+}: {
+  d: RefereDetail;
+  onEnvoye: () => void;
+  /** Arrivée après la consultation : formulaire ouvert */
+  ouvrir?: boolean;
+  espace?: 'medecin' | 'infirmier';
+}) {
+  const referesApi = apiReferes(espace);
   const [ouvert, setOuvert] = useState(!!ouvrir);
   const [avis, setAvis] = useState('');
   const [conduite, setConduite] = useState('');
   const [pieces, setPieces] = useState<PieceEnAttente[]>([]);
   const [confirmation, setConfirmation] = useState(false);
   const [envoi, setEnvoi] = useState(false);
-  const telecharger = (x: DocumentReference) => api.doctor.referes.telecharger(d.origineId, x.id, x.nom);
+  const telecharger = (x: DocumentReference) => referesApi.telecharger(d.origineId, x.id, x.nom);
 
   const envoyer = async () => {
     setEnvoi(true);
@@ -146,7 +158,7 @@ export default function ResultatExpert({ d, onEnvoye, ouvrir }: { d: RefereDetai
         fd.append('fichiers', p.fichier);
         fd.append('libelles', p.libelle);
       }
-      const r = await api.doctor.referes.envoyerResultat(d.origineId, fd);
+      const r = await referesApi.envoyerResultat(d.origineId, fd);
       alerte.succes(r.message);
       setOuvert(false);
       onEnvoye();
@@ -184,7 +196,7 @@ export default function ResultatExpert({ d, onEnvoye, ouvrir }: { d: RefereDetai
           telecharger={telecharger}
         />
           {/* Expert : compléter le résultat avec des documents (ex. oubliés à l'envoi) */}
-          {d.estExpert && <AjoutDocumentsResultat origineId={d.origineId} onAjoute={onEnvoye} />}
+          {d.estExpert && <AjoutDocumentsResultat origineId={d.origineId} onAjoute={onEnvoye} espace={espace} />}
         </>
       ) : !d.peutRepondre ? (
         <p className={s.note}>La réponse sera jointe par le médecin qui traite cette télé-expertise.</p>

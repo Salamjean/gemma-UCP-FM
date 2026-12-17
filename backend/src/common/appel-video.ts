@@ -89,7 +89,10 @@ async function consultationDeLAppel(db: DataSource, userId: number, consultation
             du.name AS medecin_nom, du.prenom AS medecin_prenom, iu.name AS inf_nom, iu.prenom AS inf_prenom,
             me.name AS moi_nom, me.prenom AS moi_prenom,
             um.doctor_origine_id AS urgence_lancee_par, umu.name AS lanceur_nom, umu.prenom AS lanceur_prenom,
-            ad.doctor_id AS demandeur_id, adu.name AS demandeur_nom, adu.prenom AS demandeur_prenom
+            ad.doctor_id AS demandeur_id, adu.name AS demandeur_nom, adu.prenom AS demandeur_prenom,
+            td.infirmier_origine_id AS td_inf_origine_id, td.pris_par_infirmier AS td_pris_par_infirmier,
+            tdiu.name AS td_inf_origine_nom, tdiu.prenom AS td_inf_origine_prenom,
+            tpiu.name AS td_pris_inf_nom, tpiu.prenom AS td_pris_inf_prenom
        FROM consultations c
        JOIN patients p ON p.id = c.patient_id
        JOIN users pu ON pu.id = p.user_id
@@ -101,6 +104,10 @@ async function consultationDeLAppel(db: DataSource, userId: number, consultation
        -- Téléconsultation demandée par un médecin à un autre médecin : le demandeur participe à l'appel
        LEFT JOIN fm_appels_demandeurs ad ON ad.consultation_id = c.id
        LEFT JOIN doctors add_ ON add_.id = ad.doctor_id LEFT JOIN users adu ON adu.id = add_.user_id
+       -- Téléconsultation diffusée à un service (prise en charge possible par un infirmier)
+       LEFT JOIN fm_teleconsultations_diffusees td ON td.consultation_id = c.id
+       LEFT JOIN infirmiers tdi ON tdi.id = td.infirmier_origine_id LEFT JOIN users tdiu ON tdiu.id = tdi.user_id
+       LEFT JOIN infirmiers tpi ON tpi.id = td.pris_par_infirmier LEFT JOIN users tpiu ON tpiu.id = tpi.user_id
        JOIN users me ON me.id = ?
       WHERE c.id = ? AND c.deleted_at IS NULL LIMIT 1`,
     [userId, consultationId],
@@ -112,24 +119,29 @@ async function consultationDeLAppel(db: DataSource, userId: number, consultation
   const lanceur = agent.role === 'doctor' && !!c.urgence_lancee_par && Number(c.urgence_lancee_par) === agent.doctorId;
   // Médecin qui a demandé la téléconsultation à un autre médecin (appel entre médecins)
   const demandeur = agent.role === 'doctor' && !!c.demandeur_id && Number(c.demandeur_id) === agent.doctorId;
+  // Infirmier qui a pris en charge une téléconsultation diffusée à son service (côté expert)
+  const infirmierExpert = agent.role === 'infirmier' && !!c.td_pris_par_infirmier && Number(c.td_pris_par_infirmier) === agent.infirmierId;
   const participant =
     agent.role === 'doctor'
       ? Number(c.doctor_id) === agent.doctorId || urgenceLibre || lanceur || demandeur
-      : Number(c.infirmier_id) === agent.infirmierId || (!c.infirmier_id && Number(c.hospital_id) === agent.hospitalId);
+      : Number(c.infirmier_id) === agent.infirmierId ||
+        Number(c.td_inf_origine_id) === agent.infirmierId ||
+        infirmierExpert ||
+        (!c.infirmier_id && Number(c.hospital_id) === agent.hospitalId);
   if (!participant) {
     if (agent.role === 'doctor' && Number(c.is_urgence) === 1 && c.doctor_id) throw new ForbiddenException('Un autre médecin a déjà décroché cet appel d’urgence.');
     throw new ForbiddenException('Vous ne participez pas à cette télémédecine.');
   }
-  return { agent, c, urgenceLibre, lanceur: lanceur || demandeur };
+  return { agent, c, urgenceLibre, lanceur: lanceur || demandeur, infirmierExpert };
 }
 
 /** Démarrer l'appel, ou rejoindre celui que l'autre participant a lancé */
 export async function rejoindreAppel(db: DataSource, userId: number, consultationId: number) {
   configLiveKit();
-  const { agent, c, urgenceLibre, lanceur } = await consultationDeLAppel(db, userId, consultationId);
+  const { agent, c, urgenceLibre, lanceur, infirmierExpert } = await consultationDeLAppel(db, userId, consultationId);
   if (Number(c.status) === 1) throw new BadRequestException('Cette consultation est terminée : plus d’appel possible.');
-  // Appelant (infirmier·ère, ou médecin qui a lancé l'urgence) : côté « en attente qu'un médecin décroche »
-  const appelant = agent.role === 'infirmier' || lanceur;
+  // Appelant (infirmier·ère demandeur, ou médecin qui a lancé l'urgence) : côté « en attente qu'un expert décroche »
+  const appelant = (agent.role === 'infirmier' && !infirmierExpert) || lanceur;
   if (urgenceLibre) {
     // Le premier médecin qui décroche prend le patient (mise à jour atomique, comme Laravel)
     const r = await db.query('UPDATE consultations SET doctor_id = ?, updated_at = ? WHERE id = ? AND doctor_id IS NULL', [agent.doctorId, laravelNow(), c.id]);
@@ -158,19 +170,23 @@ export async function rejoindreAppel(db: DataSource, userId: number, consultatio
     interlocuteur: appelant
       ? c.doctor_id && nom(c.medecin_nom, c.medecin_prenom)
         ? `Dr ${nom(c.medecin_nom, c.medecin_prenom).replace(/^dr\.?\s*/i, '')}`
-        : lanceur
-          ? 'Médecins de votre service'
-          : 'Médecins de garde'
-      : // Médecin qui a décroché : l'appelant (médecin qui a lancé l'urgence ou demandé la téléconsultation, sinon l'infirmier·ère)
+        : c.td_pris_par_infirmier && nom(c.td_pris_inf_nom, c.td_pris_inf_prenom)
+          ? `Inf. ${nom(c.td_pris_inf_nom, c.td_pris_inf_prenom)}`
+          : lanceur
+            ? 'Médecins de votre service'
+            : 'Médecins de garde'
+      : // Expert qui a décroché : l'appelant (médecin qui a lancé l'urgence ou demandé la téléconsultation, sinon l'infirmier·ère demandeur)
         c.urgence_lancee_par && nom(c.lanceur_nom, c.lanceur_prenom)
         ? `Dr ${sansDr(nom(c.lanceur_nom, c.lanceur_prenom))}`
         : c.demandeur_id && nom(c.demandeur_nom, c.demandeur_prenom)
           ? `Dr ${sansDr(nom(c.demandeur_nom, c.demandeur_prenom))}`
-          : nom(c.inf_nom, c.inf_prenom)
-          ? `Inf. ${nom(c.inf_nom, c.inf_prenom)}`
-          : 'Infirmier·ère',
+          : c.td_inf_origine_id && nom(c.td_inf_origine_nom, c.td_inf_origine_prenom)
+            ? `Inf. ${nom(c.td_inf_origine_nom, c.td_inf_origine_prenom)}`
+            : nom(c.inf_nom, c.inf_prenom)
+              ? `Inf. ${nom(c.inf_nom, c.inf_prenom)}`
+              : 'Infirmier·ère',
     rejoint: enCours,
-    attente: appelant && !c.doctor_id ? 'Appel d’urgence : en attente qu’un médecin décroche…' : undefined,
+    attente: appelant && !c.doctor_id && !c.td_pris_par_infirmier ? 'Appel d’urgence : en attente qu’un médecin décroche…' : undefined,
   };
 }
 
@@ -188,15 +204,21 @@ export async function appelsEntrants(db: DataSource, userId: number) {
   const filtre =
     agent.role === 'doctor'
       ? '(c.doctor_id = ? OR EXISTS (SELECT 1 FROM fm_appels_demandeurs ad WHERE ad.consultation_id = c.id AND ad.doctor_id = ?))'
-      : '(c.infirmier_id = ? OR (c.infirmier_id IS NULL AND c.hospital_id = ?))';
-  const params = agent.role === 'doctor' ? [agent.doctorId, agent.doctorId] : [agent.infirmierId, agent.hospitalId];
+      : '(c.infirmier_id = ? OR EXISTS (SELECT 1 FROM fm_teleconsultations_diffusees td WHERE td.consultation_id = c.id AND (td.infirmier_origine_id = ? OR td.pris_par_infirmier = ?)) OR (c.infirmier_id IS NULL AND c.hospital_id = ?))';
+  const params = agent.role === 'doctor' ? [agent.doctorId, agent.doctorId] : [agent.infirmierId, agent.infirmierId, agent.infirmierId, agent.hospitalId];
   const rows: Record<string, unknown>[] = await db.query(
     `SELECT c.id, c.doctor_id, c.call_status, c.call_started_at, c.is_urgence, pu.name AS patient_nom, pu.prenom AS patient_prenom,
             du.name AS medecin_nom, du.prenom AS medecin_prenom, iu.name AS inf_nom, iu.prenom AS inf_prenom,
-            ad.doctor_id AS demandeur_id, adu.name AS demandeur_nom, adu.prenom AS demandeur_prenom
+            ad.doctor_id AS demandeur_id, adu.name AS demandeur_nom, adu.prenom AS demandeur_prenom,
+            td.pris_par_infirmier AS td_pris_par_infirmier,
+            tdiu.name AS td_inf_origine_nom, tdiu.prenom AS td_inf_origine_prenom,
+            tpiu.name AS td_pris_inf_nom, tpiu.prenom AS td_pris_inf_prenom
        FROM consultations c
        LEFT JOIN fm_appels_demandeurs ad ON ad.consultation_id = c.id
        LEFT JOIN doctors add_ ON add_.id = ad.doctor_id LEFT JOIN users adu ON adu.id = add_.user_id
+       LEFT JOIN fm_teleconsultations_diffusees td ON td.consultation_id = c.id
+       LEFT JOIN infirmiers tdi ON tdi.id = td.infirmier_origine_id LEFT JOIN users tdiu ON tdiu.id = tdi.user_id
+       LEFT JOIN infirmiers tpi ON tpi.id = td.pris_par_infirmier LEFT JOIN users tpiu ON tpiu.id = tpi.user_id
        JOIN patients p ON p.id = c.patient_id JOIN users pu ON pu.id = p.user_id
        LEFT JOIN doctors d ON d.id = c.doctor_id LEFT JOIN users du ON du.id = d.user_id
        LEFT JOIN infirmiers i ON i.id = c.infirmier_id LEFT JOIN users iu ON iu.id = i.user_id
@@ -249,9 +271,15 @@ export async function appelsEntrants(db: DataSource, userId: number) {
               : r.demandeur_id && Number(r.demandeur_id) === agent.doctorId && nom(r.medecin_nom, r.medecin_prenom)
                 ? `Dr ${sansDr(nom(r.medecin_nom, r.medecin_prenom))}`
                 : `Inf. ${nom(r.inf_nom, r.inf_prenom) || '—'}`
-            : r.medecin_nom
-              ? `Dr ${nom(r.medecin_nom, r.medecin_prenom).replace(/^dr\.?\s*/i, '')}`
-              : 'Médecins de garde',
+            : r.td_pris_par_infirmier && Number(r.td_pris_par_infirmier) === agent.infirmierId
+              ? r.demandeur_id && nom(r.demandeur_nom, r.demandeur_prenom)
+                ? `Dr ${sansDr(nom(r.demandeur_nom, r.demandeur_prenom))}`
+                : `Inf. ${nom(r.td_inf_origine_nom, r.td_inf_origine_prenom) || '—'}`
+              : r.medecin_nom
+                ? `Dr ${nom(r.medecin_nom, r.medecin_prenom).replace(/^dr\.?\s*/i, '')}`
+                : r.td_pris_par_infirmier && nom(r.td_pris_inf_nom, r.td_pris_inf_prenom)
+                  ? `Inf. ${nom(r.td_pris_inf_nom, r.td_pris_inf_prenom)}`
+                  : 'Médecins de garde',
         urgence: Number(r.is_urgence) === 1,
       })),
   ];

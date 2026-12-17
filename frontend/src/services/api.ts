@@ -484,6 +484,32 @@ export const apiReferencement = (espace: 'medecin' | 'infirmier') => {
   };
 };
 
+/** API des télé-expertises reçues (médecin ou infirmier·ère) */
+export const apiReferes = (espace: 'medecin' | 'infirmier') => {
+  const racine = espace === 'infirmier' ? '/infirmier/referes' : '/doctor/referes';
+  return {
+    disponibles: () => request<ExpertiseDisponible[]>(`${racine}/disponibles`),
+    detail: (origineId: number) => request<RefereDetail>(`${racine}/${origineId}`),
+    telecharger: (origineId: number, docId: string, nom: string) => telecharger(`${racine}/${origineId}/documents/${docId}`, nom),
+    prendreEnCharge: (origineId: number) =>
+      request<{ success: boolean; message: string; consultationId: number }>(`${racine}/${origineId}/prendre-en-charge`, { method: 'POST' }),
+    envoyerResultat: (origineId: number, data: FormData) =>
+      request<{ success: boolean; message: string }>(`${racine}/${origineId}/resultat`, { method: 'POST', body: data }),
+    ajouterDocumentsResultat: (origineId: number, data: FormData) =>
+      request<{ success: boolean; message: string; documents: DocumentReference[] }>(`${racine}/${origineId}/resultat/documents`, { method: 'POST', body: data }),
+  };
+};
+
+/** API des téléconsultations adressées au service (médecin ou infirmier·ère) */
+export const apiTeleconsultationsService = (espace: 'medecin' | 'infirmier') => {
+  const racine = espace === 'infirmier' ? '/infirmier/consultations-medicales' : '/doctor/consultations';
+  return {
+    disponibles: () => request<TeleconsultationDisponible[]>(`${racine}/teleconsultations-disponibles`),
+    prendre: (consultationId: number) =>
+      request<{ success: boolean; message: string; consultationId: number }>(`${racine}/${consultationId}/prendre-teleconsultation`, { method: 'POST' }),
+  };
+};
+
 export type EspaceAgent = 'infirmier' | 'medecin' | 'regulateur';
 export const apiAgent = (espace: EspaceAgent) => agentSante(espace === 'medecin' ? 'doctor' : espace === 'regulateur' ? 'regulateur' : 'infirmier');
 

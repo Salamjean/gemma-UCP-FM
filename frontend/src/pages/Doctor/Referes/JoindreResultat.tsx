@@ -3,7 +3,7 @@ import { useEffect, useState } from 'react';
 import { FaArrowLeft, FaDownload, FaFilePdf, FaHospitalAlt, FaPaperclip, FaShareSquare } from 'react-icons/fa';
 import { Link, useNavigate, useParams } from 'react-router-dom';
 import { alerte, messageErreur } from '../../../services/alertes';
-import { api } from '../../../services/api';
+import { apiReferes } from '../../../services/api';
 import c from '../../../styles/espace.module.css';
 import type { RefereDetail } from '../../../types';
 import { age } from '../../Infirmier/GestionPatients/DossierMedical/outils';
@@ -16,21 +16,26 @@ import s from './Referes.module.css';
  * Ouverte à la fin de la consultation quand l'expert indique qu'il fournit un résultat :
  * avis, consignes au requérant et documents, envoyés au requérant (« Résultats d'expertise »).
  */
-export default function JoindreResultat() {
+export default function JoindreResultat({ espace = 'medecin' }: { espace?: 'medecin' | 'infirmier' } = {}) {
   const { id } = useParams();
   const navigate = useNavigate();
+  const referesApi = apiReferes(espace);
+  const estInfirmier = espace === 'infirmier';
+  const base = estInfirmier ? '/infirmier' : '/medecin';
+  const retourTele = estInfirmier ? '/infirmier/teleconsultations' : '/medecin/telemedecine';
+  const urlConsultation = (cid: number) => (estInfirmier ? `/infirmier/consultations/medicale/${cid}` : `/medecin/consultations/${cid}`);
   const [d, setD] = useState<RefereDetail | null>(null);
   const [erreur, setErreur] = useState(false);
 
   useEffect(() => {
-    api.doctor.referes
+    referesApi
       .detail(Number(id))
       .then(setD)
       .catch((e) => {
         setErreur(true);
         alerte.echec(`Impossible d'ouvrir la télé-expertise : ${messageErreur(e)}`);
       });
-  }, [id]);
+  }, [id, espace]);
 
   return (
     <div className={c.page}>
@@ -41,11 +46,11 @@ export default function JoindreResultat() {
         </div>
         <div className={c.boutons}>
           {d && (
-            <Link to={`/medecin/referes/${d.origineId}/resume`} className={c.principal}>
+            <Link to={`${base}/referes/${d.origineId}/resume`} className={c.principal}>
               <FaFilePdf aria-hidden="true" /> Résumé (PDF)
             </Link>
           )}
-          <button type="button" className={c.secondaire} onClick={() => navigate('/medecin/telemedecine')}>
+          <button type="button" className={c.secondaire} onClick={() => navigate(retourTele)}>
             <FaArrowLeft aria-hidden="true" /> Télémédecine
           </button>
         </div>
@@ -103,19 +108,19 @@ export default function JoindreResultat() {
                       <strong>{x.libelle}</strong>
                       <small>{x.nom}</small>
                     </span>
-                    <button type="button" className={c.secondaire} onClick={() => api.doctor.referes.telecharger(d.origineId, x.id, x.nom).catch((e) => alerte.echec(messageErreur(e)))}>
+                    <button type="button" className={c.secondaire} onClick={() => referesApi.telecharger(d.origineId, x.id, x.nom).catch((e) => alerte.echec(messageErreur(e)))}>
                       <FaDownload aria-hidden="true" /> Télécharger
                     </button>
                   </li>
                 ))}
               </ul>
             )}
-            <Link to={`/medecin/referes/${d.origineId}`} className={s.lienFiche}>
+            <Link to={`${base}/referes/${d.origineId}`} className={s.lienFiche}>
               Voir la fiche complète (constantes, prescriptions…)
             </Link>
             {/* Issue d'une vraie consultation : l'expert peut aussi consulter le patient (formulaire de consultation) */}
             {d.avecConsultation && d.consultationDestinataire && (
-              <Link to={`/medecin/consultations/${d.consultationDestinataire.id}`} className={`${c.secondaire} ${s.boutonConsultation}`}>
+              <Link to={urlConsultation(d.consultationDestinataire.id)} className={`${c.secondaire} ${s.boutonConsultation}`}>
                 {d.consultationDestinataire.terminee ? 'Voir ma consultation' : 'Ouvrir le formulaire de consultation'}
               </Link>
             )}
@@ -124,12 +129,13 @@ export default function JoindreResultat() {
           <ResultatExpert
             d={d}
             ouvrir
+            espace={espace}
             onEnvoye={() =>
               // Résultat envoyé : on reste sur la page (documents visibles, complétables) ; sinon retour à Télémédecine
-              api.doctor.referes
+              referesApi
                 .detail(d.origineId)
                 .then(setD)
-                .catch(() => navigate('/medecin/telemedecine'))
+                .catch(() => navigate(retourTele))
             }
           />
         </>
@@ -137,3 +143,5 @@ export default function JoindreResultat() {
     </div>
   );
 }
+
+export const JoindreResultatInfirmier = () => <JoindreResultat espace="infirmier" />;

@@ -583,14 +583,13 @@ export class DoctorConsultationsService {
     const suite = Number(c.status) === 1 && issue ? await this.suiteDonnee(c, issue) : null;
     // Consultation commencée par l'infirmier·ère puis envoyée au médecin : sa saisie pré-remplit le formulaire
     const brouillon = !c.registre_id ? await this.brouillon(consultationId) : null;
-    // Consultation faite pour une télé-expertise reçue (médecin expert) : résultat à joindre une fois terminée
-    const [recue] =
-      d.role === 'doctor'
-        ? await this.db.query('SELECT consultation_origine_id, resultat_le, urgence, programmation_directe FROM fm_references WHERE consultation_destination_id = ? AND doctor_destination_id = ? LIMIT 1', [
-            consultationId,
-            d.id,
-          ])
-        : [];
+    // Consultation faite pour une télé-expertise reçue (médecin ou infirmier·ère expert) : résultat à joindre une fois terminée
+    const [recue] = await this.db.query(
+      d.role === 'infirmier'
+        ? 'SELECT consultation_origine_id, resultat_le, urgence, programmation_directe FROM fm_references WHERE consultation_destination_id = ? AND infirmier_destination_id = ? LIMIT 1'
+        : 'SELECT consultation_origine_id, resultat_le, urgence, programmation_directe FROM fm_references WHERE consultation_destination_id = ? AND doctor_destination_id = ? LIMIT 1',
+      [consultationId, d.id],
+    );
     // Télé-expertise reçue : la saisie de la consultation du demandeur est reprise dans le formulaire
     const origineDocsId = await this.origineDocuments(c);
     const documentsRequerant = origineDocsId
@@ -1430,7 +1429,7 @@ export class DoctorConsultationsService {
   }
 
   /** Téléconsultation envoyée au service, visible par un médecin : son service, son hôpital (ou toute la DMHP), pas demandée par lui */
-  private static readonly TELE_POUR_MOI = `td.service_id = ? AND (td.hospital_destination_id IS NULL OR td.hospital_destination_id = ?) AND COALESCE(td.doctor_origine_id, 0) <> ?
+  private static readonly TELE_POUR_MOI_BASE = `td.service_id = ? AND (td.hospital_destination_id IS NULL OR td.hospital_destination_id = ?)
     AND (td.hospital_destination_id IS NOT NULL OR td.district_origine IS NULL OR (td.hors_district = 0 AND td.district_origine = ?) OR (td.hors_district = 1 AND td.district_origine <> ?))`;
 
   private async monServiceGlobal(acteurId: unknown, role: 'doctor' | 'infirmier' = 'doctor'): Promise<number> {
@@ -1440,11 +1439,14 @@ export class DoctorConsultationsService {
   }
 
   /**
-   * MÉDECIN > TÉLÉMÉDECINE : téléconsultations envoyées à mon service (sans médecin choisi), pas encore prises.
-   * Dès qu'un médecin la prend, elle disparaît chez les autres.
+   * MÉDECIN / INFIRMIER > TÉLÉMÉDECINE : téléconsultations envoyées à mon service (sans destinataire), pas encore prises.
+   * Dès qu'un médecin ou un·e infirmier·ère la prend, elle disparaît chez les autres.
    */
-  async teleconsultationsDisponibles(userId: number) {
-    const d = await this.medecin(userId);
+  async teleconsultationsDisponibles(userId: number, role: 'doctor' | 'infirmier' = 'doctor') {
+    const d = await this.acteur(userId, role);
+    const serviceGlobal = await this.monServiceGlobal(d.id, role);
+    if (!serviceGlobal) return [];
+    const exclureOrigine = role === 'infirmier' ? 'COALESCE(td.infirmier_origine_id, 0) <> ?' : 'COALESCE(td.doctor_origine_id, 0) <> ?';
     const rows: Ligne[] = await this.db.query(
       `SELECT c.id, c.created_at, c.motif_consultation, td.type,
               DATE_FORMAT(c.desired_date, '%Y-%m-%d') AS date_prevue, TIME_FORMAT(c.desired_time, '%H:%i') AS heure_prevue,
@@ -1458,10 +1460,11 @@ export class DoctorConsultationsService {
          LEFT JOIN hospitals h ON h.id = c.hospital_id
          LEFT JOIN doctors od ON od.id = td.doctor_origine_id LEFT JOIN users ou ON ou.id = od.user_id
          LEFT JOIN infirmiers oi ON oi.id = td.infirmier_origine_id LEFT JOIN users iu ON iu.id = oi.user_id
-        WHERE c.doctor_id IS NULL AND c.status = 0 AND c.deleted_at IS NULL AND ${DoctorConsultationsService.TELE_POUR_MOI}
+        WHERE c.doctor_id IS NULL AND td.pris_par IS NULL AND td.pris_par_infirmier IS NULL AND c.status = 0 AND c.deleted_at IS NULL
+          AND ${DoctorConsultationsService.TELE_POUR_MOI_BASE} AND ${exclureOrigine}
         ORDER BY c.desired_date ASC, c.desired_time ASC, c.id ASC
         LIMIT 100`,
-      [await this.monServiceGlobal(d.id), d.hospital_id, d.id, ...Array(2).fill(await this.districtDe(d.hospital_id))],
+      [serviceGlobal, d.hospital_id, ...Array(2).fill(await this.districtDe(d.hospital_id)), d.id],
     );
     return rows.map((r) => {
       const medecin = nom(r.origine_nom, r.origine_prenom);
@@ -1488,24 +1491,39 @@ export class DoctorConsultationsService {
     });
   }
 
-  /** Prise en charge d'une téléconsultation envoyée au service : le premier qui la prend l'obtient */
-  async prendreTeleconsultation(userId: number, consultationId: number) {
-    const d = await this.medecin(userId);
+  /** Prise en charge d'une téléconsultation envoyée au service : le premier (médecin ou infirmier·ère) l'obtient */
+  async prendreTeleconsultation(userId: number, consultationId: number, role: 'doctor' | 'infirmier' = 'doctor') {
+    const d = await this.acteur(userId, role);
+    const serviceGlobal = await this.monServiceGlobal(d.id, role);
+    const exclureOrigine = role === 'infirmier' ? 'COALESCE(td.infirmier_origine_id, 0) <> ?' : 'COALESCE(td.doctor_origine_id, 0) <> ?';
     const [t] = await this.db.query(
-      `SELECT td.consultation_id, td.infirmier_origine_id, c.doctor_id FROM fm_teleconsultations_diffusees td
+      `SELECT td.consultation_id, td.infirmier_origine_id, td.pris_par, td.pris_par_infirmier, c.doctor_id FROM fm_teleconsultations_diffusees td
          JOIN consultations c ON c.id = td.consultation_id AND c.status = 0 AND c.deleted_at IS NULL
-        WHERE td.consultation_id = ? AND ${DoctorConsultationsService.TELE_POUR_MOI} LIMIT 1`,
-      [consultationId, await this.monServiceGlobal(d.id), d.hospital_id, d.id, ...Array(2).fill(await this.districtDe(d.hospital_id))],
+        WHERE td.consultation_id = ? AND ${DoctorConsultationsService.TELE_POUR_MOI_BASE} AND ${exclureOrigine} LIMIT 1`,
+      [consultationId, serviceGlobal, d.hospital_id, ...Array(2).fill(await this.districtDe(d.hospital_id)), d.id],
     );
     if (!t) throw new NotFoundException('Téléconsultation introuvable ou non adressée à votre service.');
-    if (t.doctor_id) throw new ConflictException('Cette téléconsultation a déjà été prise en charge par un autre médecin.');
-    // Attribution : un seul médecin peut la prendre ; l'infirmier·ère demandeur est remis sur la consultation
-    const pris = await this.db.query(
-      'UPDATE consultations SET doctor_id = ?, infirmier_id = COALESCE(infirmier_id, ?), updated_at = ? WHERE id = ? AND doctor_id IS NULL AND status = 0',
-      [d.id, t.infirmier_origine_id ?? null, laravelNow(), consultationId],
+    if (t.doctor_id || t.pris_par || t.pris_par_infirmier) {
+      throw new ConflictException('Cette téléconsultation a déjà été prise en charge.');
+    }
+    const colPrise = role === 'infirmier' ? 'pris_par_infirmier' : 'pris_par';
+    const claim = await this.db.query(
+      `UPDATE fm_teleconsultations_diffusees SET ${colPrise} = ?, pris_le = UTC_TIMESTAMP()
+        WHERE consultation_id = ? AND pris_par IS NULL AND pris_par_infirmier IS NULL`,
+      [d.id, consultationId],
     );
-    if (Number(pris.affectedRows) !== 1) throw new ConflictException('Cette téléconsultation vient d’être prise en charge par un autre médecin.');
-    await this.db.query('UPDATE fm_teleconsultations_diffusees SET pris_par = ?, pris_le = UTC_TIMESTAMP() WHERE consultation_id = ?', [d.id, consultationId]);
+    if (Number(claim.affectedRows) !== 1) throw new ConflictException('Cette téléconsultation vient d’être prise en charge.');
+    if (role === 'doctor') {
+      await this.db.query(
+        'UPDATE consultations SET doctor_id = ?, infirmier_id = COALESCE(infirmier_id, ?), updated_at = ? WHERE id = ? AND doctor_id IS NULL AND status = 0',
+        [d.id, t.infirmier_origine_id ?? null, laravelNow(), consultationId],
+      );
+    } else {
+      await this.db.query(
+        'UPDATE consultations SET infirmier_id = ?, hospital_id = ?, updated_at = ? WHERE id = ? AND doctor_id IS NULL AND status = 0',
+        [d.id, d.hospital_id, laravelNow(), consultationId],
+      );
+    }
     return { success: true, message: 'Téléconsultation prise en charge : elle est dans vos télémédecines.', consultationId };
   }
 
@@ -1934,7 +1952,9 @@ export class DoctorConsultationsService {
            (fr.echeance IS NOT NULL AND fr.echeance < UTC_TIMESTAMP()) AS echeance_depassee,
            dest.status AS destination_status,
            o.code_consultation, p.id AS patient_id, p.code_patient, p.gender, p.birth_date, p.img_url, pu.name AS patient_nom, pu.prenom AS patient_prenom,
-           COALESCE(rs.libelle, ds.libelle) AS service, du.name AS expert_nom, du.prenom AS expert_prenom, COALESCE(dh.label, th.label) AS expert_hopital,
+           COALESCE(rs.libelle, ds.libelle) AS service, du.name AS expert_nom, du.prenom AS expert_prenom,
+           diu.name AS expert_inf_nom, diu.prenom AS expert_inf_prenom,
+           COALESCE(dh.label, dih.label, th.label) AS expert_hopital,
            (SELECT COUNT(*) FROM fm_documents_references dr WHERE dr.consultation_id = fr.consultation_origine_id AND dr.nature = 'resultat') AS nb_documents
       FROM fm_references fr
       JOIN consultations o ON o.id = fr.consultation_origine_id AND o.deleted_at IS NULL
@@ -1946,6 +1966,9 @@ export class DoctorConsultationsService {
       LEFT JOIN doctors dd ON dd.id = COALESCE(fr.resultat_par, fr.doctor_destination_id)
       LEFT JOIN users du ON du.id = dd.user_id
       LEFT JOIN hospitals dh ON dh.id = dd.hospital_id
+      LEFT JOIN infirmiers di ON di.id = fr.infirmier_destination_id
+      LEFT JOIN users diu ON diu.id = di.user_id
+      LEFT JOIN hospitals dih ON dih.id = di.hospital_id
       LEFT JOIN service_hospitals dsh ON dsh.id = dd.service_hospital_id
       LEFT JOIN services ds ON ds.id = dsh.service_id`;
 
@@ -1959,7 +1982,11 @@ export class DoctorConsultationsService {
       demandeLe: texte(r.demande_le),
       echeance: texte(r.echeance),
       service: texte(r.service),
-      expert: r.expert_nom ? `Dr ${String(nom(r.expert_nom, r.expert_prenom)).replace(/^dr\.?\s*/i, '')}` : null,
+      expert: r.expert_nom
+        ? `Dr ${String(nom(r.expert_nom, r.expert_prenom)).replace(/^dr\.?\s*/i, '')}`
+        : r.expert_inf_nom
+          ? `${nom(r.expert_inf_nom, r.expert_inf_prenom)} (infirmier·ère)`
+          : null,
       hopital: texte(r.expert_hopital),
       /** recu | termine (consultation de l'expert terminée sans résultat) | retard (échéance dépassée) | attente */
       etat: recu

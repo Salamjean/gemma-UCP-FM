@@ -32,7 +32,7 @@ import ConfirmDialog from '../../../../components/ConfirmDialog';
 import SelectRecherche from '../../../../components/SelectRecherche/SelectRecherche';
 import VerificationPersonnel from '../../../../components/VerificationPersonnel';
 import { alerte, messageErreur } from '../../../../services/alertes';
-import { api as apiGlobal } from '../../../../services/api';
+import { apiReferes } from '../../../../services/api';
 import { useEspaceConsultation } from './espace';
 import c from '../../../../styles/espace.module.css';
 import type { ConsultationCurativeValeurs, DoctorConsultationFormulaire, DocumentReference, MedicamentPrescrit, PersonnelConsultant } from '../../../../types';
@@ -784,13 +784,13 @@ export default function FormulaireConsultation() {
             fd.append('fichiers', p.fichier);
             fd.append('libelles', p.libelle);
           }
-          const r = await apiGlobal.doctor.referes.envoyerResultat(origineId, fd);
+          const r = await apiReferes(infirmier ? 'infirmier' : 'medecin').envoyerResultat(origineId, fd);
           alerte.succes(`Consultation terminée. ${r.message}`);
         } catch (err) {
           alerte.echec(`La consultation est terminée, mais la réponse n’a pas pu être envoyée : ${messageErreur(err)}. Joignez-le depuis cette page.`);
         }
         // Page du résultat : envoyé (documents complétables), ou à renvoyer en cas d'échec
-        navigate(`/medecin/referes/${origineId}/resultat`);
+        navigate(`${infirmier ? '/infirmier' : '/medecin'}/referes/${origineId}/resultat`);
         return;
       }
       const reference = v.modeSortie === 'refere-interne' || v.modeSortie === 'refere-externe';
@@ -951,8 +951,8 @@ export default function FormulaireConsultation() {
         <h1 className={c.titre}>{prenatal ? 'Consultation prénatale (CPN)' : postnatal ? 'Consultation postnatale' : accouchement ? 'Accouchement' : 'Consultation curative'}</h1>
       </div>
       <div className={c.boutons}>
-        {!infirmier && fiche?.expertiseRecue && (
-          <Link to={`/medecin/referes/${fiche.expertiseRecue.origineId}/resume`} className={c.secondaire}>
+        {fiche?.expertiseRecue && (
+          <Link to={`${infirmier ? '/infirmier' : '/medecin'}/referes/${fiche.expertiseRecue.origineId}/resume`} className={c.secondaire}>
             <FaFilePdf aria-hidden="true" /> Résumé
           </Link>
         )}
@@ -1945,11 +1945,9 @@ export default function FormulaireConsultation() {
               {!lecture && fiche.repriseExpertise && (
                 <p>Ce qu’il a renseigné lors de sa consultation (anamnèse, constantes, examen, diagnostic, prescriptions…) est repris dans le formulaire : vous pouvez tout modifier.</p>
               )}
-              {!infirmier && (
-                <Link to={`/medecin/referes/${fiche.expertiseRecue.origineId}/resume`} className={s.lienResultat}>
-                  <FaFilePdf aria-hidden="true" /> Voir le résumé (PDF)
-                </Link>
-              )}
+              <Link to={`${infirmier ? '/infirmier' : '/medecin'}/referes/${fiche.expertiseRecue.origineId}/resume`} className={s.lienResultat}>
+                <FaFilePdf aria-hidden="true" /> Voir le résumé (PDF)
+              </Link>
             </div>
           )}
 

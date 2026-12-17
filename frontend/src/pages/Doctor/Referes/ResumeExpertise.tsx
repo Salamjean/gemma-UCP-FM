@@ -2,7 +2,7 @@ import { useEffect, useState } from 'react';
 import { FaArrowLeft, FaDownload, FaPrint } from 'react-icons/fa';
 import { useNavigate, useParams } from 'react-router-dom';
 import { alerte, messageErreur } from '../../../services/alertes';
-import { api, uploadUrl } from '../../../services/api';
+import { apiReferes, uploadUrl } from '../../../services/api';
 import c from '../../../styles/espace.module.css';
 import type { RefereDetail as Detail } from '../../../types';
 import { age } from '../../Infirmier/GestionPatients/DossierMedical/outils';
@@ -30,21 +30,21 @@ const CONSTANTES: [keyof Detail['constantes'], string, string][] = [
  * Présente le résumé complet de la demande du médecin / infirmier·ère requérant
  * (patient, motif, constantes, bilan clinique, prescriptions, documents et avis d'expertise).
  */
-export default function ResumeExpertise() {
+export default function ResumeExpertise({ espace = 'medecin' }: { espace?: 'medecin' | 'infirmier' } = {}) {
   const { id } = useParams();
   const navigate = useNavigate();
   const [d, setD] = useState<Detail | null>(null);
   const [erreur, setErreur] = useState(false);
 
   useEffect(() => {
-    api.doctor.referes
+    apiReferes(espace)
       .detail(Number(id))
       .then(setD)
       .catch((e) => {
         setErreur(true);
         alerte.echec(`Impossible de charger le résumé : ${messageErreur(e)}`);
       });
-  }, [id]);
+  }, [id, espace]);
 
   // Nom du fichier PDF proposé par le navigateur lors de l'impression / enregistrement PDF
   useEffect(() => {
@@ -288,3 +288,5 @@ export default function ResumeExpertise() {
     </div>
   );
 }
+
+export const ResumeExpertiseInfirmier = () => <ResumeExpertise espace="infirmier" />;
